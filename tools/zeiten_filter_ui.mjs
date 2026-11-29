@@ -10,7 +10,7 @@ const ok = (n, c, i = '') => { console.log(`  [${c ? 'OK ' : 'XX '}] ${n}${i ? '
 const zahl = (s) => Number(String(s).replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.'));
 const b = await chromium.launch();
 const js = [];
-for (const [w, h, mobil, tag] of [[1600, 1000, false, 'pc'], [1024, 1366, true, 'tablet'], [390, 844, true, 'handy']]) {
+for (const [w, h, mobil, tag] of [[1600, 1000, false, 'pc'], [1280, 800, true, 'tablet-quer'], [1024, 1366, true, 'tablet'], [390, 844, true, 'handy']]) {
   console.log(tag);
   const ctx = await b.newContext({ viewport: { width: w, height: h }, isMobile: mobil, hasTouch: mobil });
   const p = await ctx.newPage();
@@ -32,14 +32,25 @@ for (const [w, h, mobil, tag] of [[1600, 1000, false, 'pc'], [1024, 1366, true, 
   const ke = async () => zahl(await p.locator('[data-summe-betrag] b').textContent());
   const n = async () => p.locator('.ck-table tbody tr').count();
   const alleH = await kh(), alleN = await n();
+  // Hinweis vorne als ⚠, Spalte "Hinweis" weg, Weg kurz, kein seitliches Scrollen (PC 1600 / Tablet quer 1280)
+  const kopf = await p.$$eval('.ck-table thead th', (a) => a.map((x) => x.textContent.trim()));
+  ok('Spalte "Hinweis" rechts entfernt, ⚠ vorne', !kopf.includes('Hinweis') && kopf[1].startsWith('Datum'), kopf.join(' | '));
+  const warn = p.locator('.ck-table tbody [data-hinweis]');
+  if (await warn.count()) ok('⚠ mit Tooltip', ((await warn.first().getAttribute('title')) || '').length > 3, await warn.first().getAttribute('title'));
+  const wege = [...new Set(await p.locator('.ck-table tbody td[data-weg]').allTextContents())];
+  ok('Weg kurz', wege.every((x) => ['Push', 'Auto', 'Manuell', 'App', 'Terminal', 'Nachtrag', ''].includes(x.trim())), wege.join(', '));
+  if (w >= 1280) {
+    const sc = await p.locator('.ck-table-wrap').evaluate((e) => [e.scrollWidth, e.clientWidth]);
+    ok(`kein seitliches Scrollen (${w} px)`, sc[0] <= sc[1] + 1, `${sc[0]} / ${sc[1]}`);
+  }
   ok('Summenkacheln da', alleH > 0 && (await ke()) > 0, `${alleH} Std. / ${await ke()} € / ${alleN} Einträge`);
   // Mitarbeiter
   await p.locator('[data-f="ma"]').selectOption({ label: MA });
   await p.waitForTimeout(200);
   const mh = await kh(), me = await ke();
-  ok(`Filter Mitarbeiter ${MA}`, (await p.locator('.ck-table tbody tr td:nth-child(2)').allTextContents()).every((x) => x.includes(MA)), `${await n()} Einträge, ${mh} Std., ${me} €`);
+  ok(`Filter Mitarbeiter ${MA}`, (await p.locator('.ck-table tbody tr td:nth-child(3)').allTextContents()).every((x) => x.includes(MA)), `${await n()} Einträge, ${mh} Std., ${me} €`);
   if (SOLL_H) ok(`Summen = Journal (${SOLL_H} Std. / ${SOLL_E} €)`, Math.abs(mh - Number(SOLL_H)) < 0.005 && Math.abs(me - Number(SOLL_E)) < 0.005);
-  ok('Zeile "x Einträge · y Std." passt', (await zeile.textContent()).startsWith(`${await n()} Einträge`), (await zeile.textContent()).trim());
+  ok('Anzahl in der Kachel ("Std. · n Einträge")', (await p.locator('[data-summe-stunden]').textContent()).includes(`Std. · ${await n()} Einträge`), (await p.locator('[data-summe-stunden] div').textContent()).trim());
   if (tag === 'pc') await p.screenshot({ path: path.join(OUT, `zeiten_${tag}_ma.png`) });
   // + freie Suche kombiniert
   await p.locator('[data-f="ma"]').selectOption('');

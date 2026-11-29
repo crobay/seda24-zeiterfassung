@@ -734,3 +734,22 @@ button.ck-kpi { font: inherit; color: inherit; width: 100%; }
   .ck-zf select.ck-input { flex: 1 1 45%; min-width: 0; max-width: none; }
   .ck-zsum { grid-template-columns: 1fr 1fr; }
 }
+/* Zeiten-Tabelle ohne seitliches Scrollen (PC 1600 / Tablet quer 1280): Hinweis als ⚠ vorne, Namen/Objekte mit … */
+.ck-zt td, .ck-zt th { padding-left: 10px; padding-right: 10px; }
+.ck-zt .ck-zt-hw { width: 30px; padding-left: 12px; padding-right: 0; }
+.ck-zt-warn { border: 0; background: none; padding: 2px; cursor: pointer; color: var(--ck-warn); display: inline-grid; place-items: center; border-radius: 6px; }
+.ck-zt-warn:hover { background: var(--ck-warn-soft); }
+.ck-zt .ck-zt-name { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+.ck-zt .ck-zt-obj { max-width: 190px; }
+.ck-zt .ck-zt-obj .ck-om { display: inline-flex; max-width: 100%; vertical-align: middle; }
+.ck-zt .ck-zt-obj .ck-om-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ck-zt td[data-weg] { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+.ck-zsum-k small { font-size: var(--ck-fs-sm); }
+@media (max-width: 1499px) {
+  .ck-zt .ck-zt-name { max-width: 130px; }
+  .ck-zt .ck-zt-obj { max-width: 150px; }
+  .ck-zt .ck-zt-zeit { max-width: 96px; }
+  .ck-zt .ck-zt-zeit [data-versp-kurz] { white-space: normal !important; }
+  .ck-zt td, .ck-zt th { padding-left: 8px; padding-right: 8px; }
+}
+.ck-zt [data-art-knopf] { white-space: nowrap; }

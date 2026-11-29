@@ -14,7 +14,11 @@ const VerspKurz = ({ r, art }) => {
 // Art wie alte Ansicht/App (gleiche gespeicherte Werte); Grund/Sonder/Fenster = Lohnart Sonder
 const ARTEN = ['Unterhaltsreinigung', 'Grundreinigung', 'Sonderreinigung', 'Fensterreinigung'];
 const LINK = { background: 'none', border: 0, padding: 0, font: 'inherit', color: 'var(--ck-accent-ink)', textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' };
-const COLS = [['datum', 'zeiten.date'], ['name', 'zeiten.name'], ['objekt', 'zeiten.object'], ['kommen', 'zeiten.in'], ['gehen', 'zeiten.out'], ['stunden', 'zeiten.hours'], ['service_type', 'zeiten.art_col'], ['hourly_rate', 'zeiten.rate'], ['weg', 'zeiten.way'], ['hinweis', 'zeiten.hint']];
+// Hinweis als ⚠ vorne statt eigener Spalte, Weg kurz (Drazen 29.11.2026 12:56)
+const COLS = [['hinweis', null], ['datum', 'zeiten.date'], ['name', 'zeiten.name'], ['objekt', 'zeiten.object'], ['kommen', 'zeiten.in'], ['gehen', 'zeiten.out'], ['stunden', 'zeiten.hours'], ['service_type', 'zeiten.art_col'], ['hourly_rate', 'zeiten.rate'], ['weg', 'zeiten.way']];
+const WEG_KURZ = { push: 'Push', auto: 'Auto', manuell: 'Manuell', stempeln: 'App', terminal: 'Terminal' };
+const wegKurz = (r) => (r.erfassung === 'manuell' && /nachtrag|nachgetragen|nachgebucht|nachgereicht/i.test(`${r.notes || ''} ${r.weg || ''}`) ? 'Nachtrag'
+  : WEG_KURZ[r.erfassung] || r.weg || '');
 
 const ZEITRAUM = ['heute', 'week', '14', 'month'];
 const ERFASSUNG = ['stempeln', 'push', 'auto', 'manuell', 'terminal'];
@@ -167,7 +171,6 @@ export default function Zeiten() {
             <button className="ck-btn ck-btn-sm ck-zf-knopf" onClick={() => setFilterAuf(!filterAuf)} aria-expanded={filterAuf} data-filter-knopf>
               <SlidersHorizontal size={15} />{nFilter ? t('zeiten.f_toggle_n', { n: nFilter }) : t('zeiten.f_toggle')}</button>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 500 }}><input type="checkbox" checked={onlyHint} onChange={(e) => setOnlyHint(e.target.checked)} style={{ width: 18, height: 18 }} />{t('zeiten.only_hints')}</label>
-            {data && <span className="ck-subtle" style={{ marginLeft: 'auto' }} data-summe-zeile>{t('zeiten.sum', { n: rows.length, h: fmtNum(sum, 1) })}</span>}
           </div>
           <div className={`ck-zf${filterAuf ? ' is-open' : ''}`} data-filterzeile>
             <select className="ck-input" value={fl.ma} onChange={(e) => setFl((x) => ({ ...x, ma: e.target.value, maName: e.target.selectedOptions[0]?.text }))} aria-label={t('zeiten.f_ma')} data-f="ma">
@@ -183,29 +186,31 @@ export default function Zeiten() {
             <button className="ck-btn ck-btn-sm ck-btn-ghost" disabled={!nFilter} onClick={zuruecksetzen} data-filter-reset><RotateCcw size={15} />{t('zeiten.f_reset')}</button>
           </div>
           {data && <div className="ck-zsum" data-summen>
-            <div className="ck-zsum-k" data-summe-stunden><span><Clock3 size={16} />{t('zeiten.sum_hours')}</span><b className="ck-num">{fmtNum(sum, 2)} Std.</b></div>
+            <div className="ck-zsum-k" data-summe-stunden><span><Clock3 size={16} />{t('zeiten.sum_hours')}</span><div><b className="ck-num">{fmtNum(sum, 2)} Std.</b><small className="ck-subtle" data-summe-zeile> · {t('zeiten.n_entries', { n: rows.length })}</small></div></div>
             <div className="ck-zsum-k" data-summe-betrag title={t('zeiten.sum_amount_hint')}><span><Euro size={16} />{t('zeiten.sum_amount')}</span><b className="ck-num">{fmtNum(betrag, 2)} €</b></div>
           </div>}
           {error ? <ErrorBox text={error} onRetry={reload} /> : loading ? <SkeletonRows n={6} /> : rows.length === 0 ? (
             pruef ? <Empty icon={ClipboardCheck} title={t('zeiten.pruef_empty_title')} text={t('zeiten.pruef_empty')} /> : <Empty icon={Clock3} title={t('zeiten.empty_title')} text={t('zeiten.empty')} />
           ) : (
             <div className="ck-table-wrap">
-              <table className="ck-table ck-table-click">
-                <thead><tr>{COLS.map(([k, l]) => (
+              <table className="ck-table ck-table-click ck-zt">
+                <thead><tr>{COLS.map(([k, l]) => (l ? (
                   <th key={k} aria-sort={sort.k === k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}>
-                    <button onClick={() => setSort((s) => ({ k, dir: s.k === k ? -s.dir : 1 }))}>{t(l)}<SortIcon k={k} /></button></th>))}<th aria-label={t('zeiten.edit')} /></tr></thead>
+                    <button onClick={() => setSort((s) => ({ k, dir: s.k === k ? -s.dir : 1 }))}>{t(l)}<SortIcon k={k} /></button></th>)
+                  : <th key={k} className="ck-zt-hw" aria-label={t('zeiten.hint')}><button onClick={() => setSort((s) => ({ k, dir: s.k === k ? -s.dir : -1 }))} title={t('zeiten.hint')}><AlertTriangle size={14} opacity={.55} /></button></th>))}<th aria-label={t('zeiten.edit')} /></tr></thead>
                 <tbody>{rows.map((r) => (
                   <tr key={r.id} onClick={() => oeffnen(r)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && oeffnen(r)}>
+                    <td className="ck-zt-hw">{r.hinweis && <button className="ck-zt-warn" title={r.hinweis} aria-label={`${t('zeiten.hint')}: ${r.hinweis}`} data-hinweis={r.hinweis}
+                      onClick={(e) => { e.stopPropagation(); toast(r.hinweis, { tone: 'warn' }); }}><AlertTriangle size={16} /></button>}</td>
                     <td className="ck-num">{fmtDate(r.datum)}</td>
-                    <td><Link className="ck-link" to={`/cockpit/mitarbeiter/${r.employee_id}`} onClick={(e) => e.stopPropagation()} style={{ fontWeight: 600 }}>{r.name}</Link></td>
-                    <td>{r.objekt ? <ObjektMarke id={r.object_id} name={r.objekt} size="xs" /> : '–'}</td>
-                    <td className="ck-num">{r.kommen}<VerspKurz r={r} art="kommen" /></td>
-                    <td className="ck-num">{r.gehen ? <>{r.gehen}{r.gehen_datum && r.gehen_datum !== r.datum && <span className="ck-subtle"> ({fmtDate(r.gehen_datum)})</span>}<VerspKurz r={r} art="gehen" /></> : <Status s="da" label={t('status.da')} />}</td>
+                    <td className="ck-zt-name"><Link className="ck-link" to={`/cockpit/mitarbeiter/${r.employee_id}`} onClick={(e) => e.stopPropagation()} style={{ fontWeight: 600 }} title={`${r.name} · ${r.personal_nr || ''}`}>{r.name}</Link></td>
+                    <td className="ck-zt-obj">{r.objekt ? <ObjektMarke id={r.object_id} name={r.objekt} size="xs" /> : '–'}</td>
+                    <td className="ck-num ck-zt-zeit">{r.kommen}<VerspKurz r={r} art="kommen" /></td>
+                    <td className="ck-num ck-zt-zeit">{r.gehen ? <>{r.gehen}{r.gehen_datum && r.gehen_datum !== r.datum && <span className="ck-subtle"> ({fmtDate(r.gehen_datum)})</span>}<VerspKurz r={r} art="gehen" /></> : r.buchungsart && r.buchungsart !== 'arbeit' ? '–' : <Status s="da" label={t('status.da')} />}</td>
                     <td className="ck-num" style={{ textAlign: 'right' }}>{fmtNum(r.stunden, 2)}</td>
                     <ArtZelle r={r} onDone={(id) => { setSatzAuf(id); reload(); }} />
                     <SatzZelle r={r} onDone={reload} auf={satzAuf === r.id} onAuf={() => setSatzAuf(null)} />
-                    <td className="ck-subtle">{r.weg}</td>
-                    <td>{r.hinweis && <Status s="fehlt" label={r.hinweis} />}</td>
+                    <td className="ck-subtle" title={r.weg || undefined} data-weg>{wegKurz(r)}</td>
                     <td>{r.fehlt ? <Plus size={15} className="ck-muted" aria-hidden="true" /> : r.gesperrt ? <Lock size={15} className="ck-muted" aria-label={t('zeiten.locked_short')} /> : <Pencil size={15} className="ck-muted" aria-hidden="true" />}</td>
                   </tr>))}</tbody>
               </table>
