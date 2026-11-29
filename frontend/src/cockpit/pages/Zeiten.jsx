@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Clock3, ArrowUpDown, ArrowUp, ArrowDown, ClipboardCheck, Plus, Pencil, Trash2, AlertTriangle, X, Moon, ChevronLeft, ChevronRight, Lock } from 'lucide-react';
+import { Clock3, ArrowUpDown, ArrowUp, ArrowDown, ClipboardCheck, Plus, Pencil, Trash2, AlertTriangle, X, Moon, ChevronLeft, ChevronRight, Lock, SlidersHorizontal, RotateCcw, Euro } from 'lucide-react';
 import { api, apiError, t, fmtNum, fmtDate, useApi, useApp, Status, SkeletonRows, Empty, ErrorBox, Skeleton, Dialog, Zeitfeld, zeitOk, ObjektMarke } from '../core';
 
 const GenehmigungenTab = lazy(() => import('../../pages/GenehmigungenTab'));
@@ -16,12 +16,36 @@ const ARTEN = ['Unterhaltsreinigung', 'Grundreinigung', 'Sonderreinigung', 'Fens
 const LINK = { background: 'none', border: 0, padding: 0, font: 'inherit', color: 'var(--ck-accent-ink)', textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' };
 const COLS = [['datum', 'zeiten.date'], ['name', 'zeiten.name'], ['objekt', 'zeiten.object'], ['kommen', 'zeiten.in'], ['gehen', 'zeiten.out'], ['stunden', 'zeiten.hours'], ['service_type', 'zeiten.art_col'], ['hourly_rate', 'zeiten.rate'], ['weg', 'zeiten.way'], ['hinweis', 'zeiten.hint']];
 
+const ZEITRAUM = ['heute', 'week', '14', 'month'];
+const ERFASSUNG = ['stempeln', 'push', 'auto', 'manuell', 'terminal'];
+const FILTER_KEY = 'ck_zeiten_filter';
+const FILTER_LEER = { ma: '', obj: '', art: '', erf: '', typ: '', maName: '', objName: '' };
+// Freies Suchfeld: alle sichtbaren Spalten (Datum, Name/Pers.-Nr., Objekt, Kommen, Gehen, Std., Art, Satz, Weg, Hinweis)
+const suchtext = (r) => [fmtDate(r.datum), r.datum, r.name, r.personal_nr, r.objekt, r.kommen, r.gehen, fmtNum(r.stunden, 2),
+  r.service_type, ART_KURZ[r.service_type], r.buchungsart === 'urlaub' ? 'Urlaub' : r.buchungsart === 'krank' ? 'Krank' : '',
+  r.hourly_rate != null ? fmtNum(r.hourly_rate, 2) : '', r.weg, r.erfassung ? t(`zeiten.erf_${r.erfassung}`) : '', r.hinweis].join(' ').toLowerCase();
+// Gesamt Betrag wie die Abrechnung: Unterhalt = Std. (je MA gerundet) x Stammblatt-Satz, Grund/Sonder/Fenster = Std. x Satz der
+// Buchung, Urlaub = Tagessatz, Krank 0 (laeuft ueber die Krankmeldung)
+const summeBetrag = (rows) => {
+  const unt = new Map(); let x = 0;
+  rows.forEach((r) => {
+    if (r.fehlt || r.buchungsart === 'krank') return;
+    if (r.buchungsart === 'urlaub') { x += r.hourly_rate > 0 ? r.hourly_rate : 0; return; }
+    const h = r.stunden_genau ?? r.stunden;
+    if (SONDER.includes(r.service_type)) { x += h * (r.hourly_rate ?? 20); return; }
+    const k = `${r.employee_id}|${r.stammsatz ?? 15.5}`; unt.set(k, (unt.get(k) || 0) + h);
+  });
+  unt.forEach((h, k) => { x += (Math.round(h * 100) / 100) * Number(k.split('|')[1]); });
+  return Math.round(x * 100) / 100;
+};
+
 export default function Zeiten() {
   const { me, toast } = useApp();
   const [params, setParams] = useSearchParams();
   const pruef = params.get('pruef');
   const monat = params.get('monat');
-  const range = params.get('range') || 'week';
+  // Zeitraum (Drazen 29.11.2026): heute | week (7 Tage) | 14 | month | frei (?von=&bis=); Deep-Link ?von&bis ohne monat = frei
+  const range = params.get('range') || (params.get('von') && params.get('bis') && !monat ? 'frei' : 'week');
   const [classic, setClassic] = useState(false);
   const now = new Date();
   // Monat blaettern (‹ Oktober 2026 ›): ?monat=JJJJ-MM, sonst laufender Monat. "Monat" = ganzer Monat (laufender bis heute),
@@ -30,19 +54,47 @@ export default function Zeiten() {
   const m = monat || aktM;
   const [my, mm] = m.split('-').map(Number);
   const ende = m >= aktM ? now : new Date(my, mm, 0);
-  const von = range === 'week' ? iso(new Date(ende.getFullYear(), ende.getMonth(), ende.getDate() - 6)) : `${m}-01`;
-  const path = pruef ? `/zeiten?pruef=${pruef}&monat=${m}`
-    : params.get('von') && params.get('bis') && !monat ? `/zeiten?von=${params.get('von')}&bis=${params.get('bis')}` : `/zeiten?von=${von}&bis=${iso(ende)}`;
+  const zurueck = (n) => iso(new Date(ende.getFullYear(), ende.getMonth(), ende.getDate() - n));
+  const [von, bis] = range === 'frei' ? [params.get('von') || `${m}-01`, params.get('bis') || iso(ende)]
+    : range === 'heute' ? [iso(ende), iso(ende)] : range === '14' ? [zurueck(13), iso(ende)]
+      : range === 'month' ? [`${m}-01`, iso(ende)] : [zurueck(6), iso(ende)];
+  // Urlaub/Krank mitladen (Filter "Buchungsart"); Pruefpunkte wie bisher ohne
+  const path = pruef ? `/zeiten?pruef=${pruef}&monat=${m}` : `/zeiten?von=${von}&bis=${bis}&mit_abwesend=1`;
   const blaettern = (n) => {
     const d = new Date(my, mm - 1 + n, 1);
     const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     const x = new URLSearchParams(params); x.set('monat', k); x.delete('von'); x.delete('bis'); x.delete('eintrag'); x.delete('neu');
+    if (range === 'frei' || range === 'heute') x.set('range', 'month');
     setParams(x, { replace: true });
   };
+  const setRange = (k) => {
+    const x = new URLSearchParams(params); x.set('range', k);
+    if (k === 'heute') x.delete('monat');
+    if (k === 'frei') { x.set('von', von); x.set('bis', bis); x.delete('monat'); } else { x.delete('von'); x.delete('bis'); }
+    setParams(x, { replace: true });
+  };
+  const setFrei = (k, v) => { if (!v) return; const x = new URLSearchParams(params); x.set('range', 'frei'); x.delete('monat'); x.set('von', k === 'von' ? v : von); x.set('bis', k === 'bis' ? v : bis); setParams(x, { replace: true }); };
   const monatName = new Date(my, mm - 1, 15).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
   const { data, loading, error, reload } = useApi(path);
-  const [q, setQ] = useState(() => params.get('q') || '');
-  const [onlyHint, setOnlyHint] = useState(false);
+  // Filter wie das klassische Journal, je Sitzung gemerkt (sessionStorage)
+  const gemerkt = useMemo(() => { try { return JSON.parse(sessionStorage.getItem(FILTER_KEY)) || {}; } catch { return {}; } }, []);
+  const [q, setQ] = useState(() => params.get('q') || gemerkt.q || '');
+  const [onlyHint, setOnlyHint] = useState(() => !!gemerkt.onlyHint);
+  const [fl, setFl] = useState(() => ({ ...FILTER_LEER, ...(gemerkt.fl || {}) }));
+  const [filterAuf, setFilterAuf] = useState(false);   // Handy: Filterzeile einklappbar
+  useEffect(() => {   // Zeitraum der Sitzung wiederherstellen, wenn die Seite ohne eigene Parameter geoeffnet wird
+    const z = gemerkt.zr;
+    if (z && !['pruef', 'monat', 'range', 'von', 'bis', 'eintrag', 'neu', 'q'].some((k) => params.has(k))) {
+      const x = new URLSearchParams(); Object.entries(z).forEach(([k, v]) => v && x.set(k, v)); setParams(x, { replace: true });
+    }
+  }, []); // eslint-disable-line
+  useEffect(() => {
+    const zr = pruef ? gemerkt.zr : { range: params.get('range'), monat: params.get('monat'), von: params.get('von'), bis: params.get('bis') };
+    sessionStorage.setItem(FILTER_KEY, JSON.stringify({ q, onlyHint, fl, zr }));
+  }, [q, onlyHint, fl, params]); // eslint-disable-line
+  const setF1 = (k) => (e) => setFl((x) => ({ ...x, [k]: e.target.value }));
+  const nFilter = ['ma', 'obj', 'art', 'erf', 'typ'].filter((k) => fl[k]).length + (q.trim() ? 1 : 0) + (onlyHint ? 1 : 0);
+  const zuruecksetzen = () => { setFl(FILTER_LEER); setQ(''); setOnlyHint(false); };
   const [sort, setSort] = useState({ k: 'datum', dir: -1 });
   const [edit, setEdit] = useState(null); // {eintrag} | {neu: {...}}
   const [satzAuf, setSatzAuf] = useState(null);   // nach Wechsel auf Grund/Sonder/Fenster: Satz sofort editierbar
@@ -56,13 +108,26 @@ export default function Zeiten() {
       .catch((x) => toast(apiError(x), { tone: 'warn' }));
   }, []); // eslint-disable-line
 
+  const alle = data?.eintraege || [];
+  const auswahl = useMemo(() => {   // Auswahllisten aus den geladenen Eintraegen (+ gemerkte Auswahl, auch wenn gerade nicht dabei)
+    const ma = new Map(), ob = new Map();
+    alle.forEach((r) => { ma.set(String(r.employee_id), r.name); if (r.object_id != null && r.objekt) ob.set(String(r.object_id), r.objekt); });
+    if (fl.ma && !ma.has(fl.ma)) ma.set(fl.ma, fl.maName || fl.ma);
+    if (fl.obj && !ob.has(fl.obj)) ob.set(fl.obj, fl.objName || fl.obj);
+    const sortiert = (m) => [...m.entries()].sort((a, b) => a[1].localeCompare(b[1], 'de'));
+    return { ma: sortiert(ma), obj: sortiert(ob) };
+  }, [alle, fl.ma, fl.obj, fl.maName, fl.objName]);
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (data?.eintraege || [])
-      .filter((r) => (!onlyHint || r.hinweis || r.verspaetet?.length) && (!s || `${r.name} ${r.personal_nr} ${r.objekt} ${r.weg}`.toLowerCase().includes(s)))
+    return alle
+      .filter((r) => (!onlyHint || r.hinweis || r.verspaetet?.length)
+        && (!fl.ma || String(r.employee_id) === fl.ma) && (!fl.obj || String(r.object_id) === fl.obj)
+        && (!fl.art || r.service_type === fl.art) && (!fl.erf || r.erfassung === fl.erf) && (!fl.typ || (r.buchungsart || 'arbeit') === fl.typ)
+        && (!s || suchtext(r).includes(s)))
       .sort((a, b) => { const x = a[sort.k] ?? '', y = b[sort.k] ?? ''; return (x > y ? 1 : x < y ? -1 : 0) * sort.dir || (a.check_in > b.check_in ? -1 : 1); });
-  }, [data, q, onlyHint, sort]);
-  const sum = rows.reduce((a, r) => a + r.stunden, 0);
+  }, [alle, q, onlyHint, fl, sort]);
+  const sum = rows.reduce((a, r) => a + (r.stunden_genau ?? r.stunden), 0);
+  const betrag = summeBetrag(rows);
   const SortIcon = ({ k }) => sort.k !== k ? <ArrowUpDown size={14} opacity={.5} /> : sort.dir > 0 ? <ArrowUp size={14} /> : <ArrowDown size={14} />;
   // Pruefpunkt "geplant, nicht gestempelt": Zeile oeffnet "Buchung nachtragen" mit den Plan-Zeiten der Schicht
   const oeffnen = (r) => setEdit(r.fehlt ? { neu: { employee_id: r.employee_id, object_id: r.object_id, datum: r.datum, kommen: r.kommen, gehen: r.gehen, schedule_id: r.schicht_id } } : { eintrag: r });
@@ -78,7 +143,11 @@ export default function Zeiten() {
             <span className="ck-card" style={{ padding: '6px 14px', fontWeight: 650, minWidth: 150, textAlign: 'center' }} data-zeiten-monat={m}>{monatName}</span>
             <button className="ck-btn ck-btn-icon" onClick={() => blaettern(1)} disabled={m >= aktM} aria-label={t('abr.next')} data-monat-vor><ChevronRight size={18} /></button>
           </div>
-          {!pruef && <div className="ck-seg">{['week', 'month'].map((k) => <button key={k} className={range === k ? 'is-on' : ''} onClick={() => setParam('range', k)}>{t(`zeiten.${k}`)}</button>)}</div>}
+          {!pruef && <div className="ck-seg" data-zeitraum>{ZEITRAUM.map((k) => <button key={k} className={(range === k || (k === 'week' && !ZEITRAUM.includes(range) && range !== 'frei')) ? 'is-on' : ''} onClick={() => setRange(k)} data-zr={k}>{t(`zeiten.zr_${k}`)}</button>)}</div>}
+          {!pruef && <div style={{ display: 'flex', gap: 6, alignItems: 'center' }} data-von-bis>
+            <input type="date" className="ck-input" style={{ width: 'auto', height: 38 }} value={von} max={bis} onChange={(e) => setFrei('von', e.target.value)} aria-label={t('zeiten.from')} data-von />
+            <span className="ck-subtle">–</span>
+            <input type="date" className="ck-input" style={{ width: 'auto', height: 38 }} value={bis} min={von} onChange={(e) => setFrei('bis', e.target.value)} aria-label={t('zeiten.to')} data-bis /></div>}
           <button className="ck-btn" onClick={() => setClassic(!classic)}><ClipboardCheck size={16} />{t('zeiten.approvals')}</button>
           <button className="ck-btn ck-btn-primary" onClick={() => setEdit({ neu: { datum: iso(now), kommen: '', gehen: '' } })}><Plus size={17} />{t('zeiten.new')}</button>
         </div>
@@ -94,10 +163,29 @@ export default function Zeiten() {
       ) : (
         <section className="ck-card">
           <div className="ck-toolbar">
-            <input className="ck-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('zeiten.filter')} aria-label={t('zeiten.filter')} />
+            <input className="ck-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('zeiten.filter')} aria-label={t('zeiten.filter')} data-suche />
+            <button className="ck-btn ck-btn-sm ck-zf-knopf" onClick={() => setFilterAuf(!filterAuf)} aria-expanded={filterAuf} data-filter-knopf>
+              <SlidersHorizontal size={15} />{nFilter ? t('zeiten.f_toggle_n', { n: nFilter }) : t('zeiten.f_toggle')}</button>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 500 }}><input type="checkbox" checked={onlyHint} onChange={(e) => setOnlyHint(e.target.checked)} style={{ width: 18, height: 18 }} />{t('zeiten.only_hints')}</label>
-            {data && <span className="ck-subtle" style={{ marginLeft: 'auto' }}>{t('zeiten.sum', { n: rows.length, h: fmtNum(sum, 1) })}</span>}
+            {data && <span className="ck-subtle" style={{ marginLeft: 'auto' }} data-summe-zeile>{t('zeiten.sum', { n: rows.length, h: fmtNum(sum, 1) })}</span>}
           </div>
+          <div className={`ck-zf${filterAuf ? ' is-open' : ''}`} data-filterzeile>
+            <select className="ck-input" value={fl.ma} onChange={(e) => setFl((x) => ({ ...x, ma: e.target.value, maName: e.target.selectedOptions[0]?.text }))} aria-label={t('zeiten.f_ma')} data-f="ma">
+              <option value="">{t('zeiten.f_ma_alle')}</option>{auswahl.ma.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>
+            <select className="ck-input" value={fl.obj} onChange={(e) => setFl((x) => ({ ...x, obj: e.target.value, objName: e.target.selectedOptions[0]?.text }))} aria-label={t('zeiten.f_obj')} data-f="obj">
+              <option value="">{t('zeiten.f_obj_alle')}</option>{auswahl.obj.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>
+            <select className="ck-input" value={fl.art} onChange={setF1('art')} aria-label={t('zeiten.art_col')} data-f="art">
+              <option value="">{t('zeiten.f_art_alle')}</option>{ARTEN.map((a) => <option key={a} value={a}>{ART_KURZ[a]}</option>)}</select>
+            <select className="ck-input" value={fl.erf} onChange={setF1('erf')} aria-label={t('zeiten.f_erf')} data-f="erf">
+              <option value="">{t('zeiten.f_erf_alle')}</option>{ERFASSUNG.map((k) => <option key={k} value={k}>{t(`zeiten.erf_${k}`)}</option>)}</select>
+            <select className="ck-input" value={fl.typ} onChange={setF1('typ')} aria-label={t('zeiten.f_typ')} data-f="typ">
+              <option value="">{t('zeiten.f_typ_alle')}</option>{['arbeit', 'urlaub', 'krank'].map((k) => <option key={k} value={k}>{t(`zeiten.typ_${k}`)}</option>)}</select>
+            <button className="ck-btn ck-btn-sm ck-btn-ghost" disabled={!nFilter} onClick={zuruecksetzen} data-filter-reset><RotateCcw size={15} />{t('zeiten.f_reset')}</button>
+          </div>
+          {data && <div className="ck-zsum" data-summen>
+            <div className="ck-zsum-k" data-summe-stunden><span><Clock3 size={16} />{t('zeiten.sum_hours')}</span><b className="ck-num">{fmtNum(sum, 2)} Std.</b></div>
+            <div className="ck-zsum-k" data-summe-betrag title={t('zeiten.sum_amount_hint')}><span><Euro size={16} />{t('zeiten.sum_amount')}</span><b className="ck-num">{fmtNum(betrag, 2)} €</b></div>
+          </div>}
           {error ? <ErrorBox text={error} onRetry={reload} /> : loading ? <SkeletonRows n={6} /> : rows.length === 0 ? (
             pruef ? <Empty icon={ClipboardCheck} title={t('zeiten.pruef_empty_title')} text={t('zeiten.pruef_empty')} /> : <Empty icon={Clock3} title={t('zeiten.empty_title')} text={t('zeiten.empty')} />
           ) : (

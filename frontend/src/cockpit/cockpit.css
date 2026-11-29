@@ -719,3 +719,18 @@ button.ck-kpi { font: inherit; color: inherit; width: 100%; }
   background: var(--ck-surface); color: var(--ck-text-3); font: inherit; font-size: 12px; cursor: pointer; }
 .ab-ma-i:hover, .ab-ma-i[aria-expanded="true"] { color: var(--ck-accent-ink); border-color: var(--ck-accent); }
 .ab-ma-info-liste { flex-basis: 100%; font-size: 12px; color: var(--ck-text-3); }
+
+/* Zeiten: Filterzeile + Summenkacheln wie das klassische Journal (Drazen 29.11.2026); Handy: Filter einklappbar */
+.ck-zf { display: flex; gap: var(--ck-s2); flex-wrap: wrap; align-items: center; padding: var(--ck-s3) var(--ck-s4); border-bottom: 1px solid var(--ck-border); }
+.ck-zf select.ck-input { height: 38px; width: auto; min-width: 140px; max-width: 190px; }
+.ck-zf-knopf { display: none; }
+.ck-zsum { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); gap: var(--ck-s3); padding: var(--ck-s3) var(--ck-s4); border-bottom: 1px solid var(--ck-border); }
+.ck-zsum-k { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 1px solid var(--ck-border); border-radius: var(--ck-r); background: var(--ck-surface-2, var(--ck-surface)); }
+.ck-zsum-k span { display: flex; align-items: center; gap: 6px; font-size: var(--ck-fs-sm); color: var(--ck-text-2); }
+.ck-zsum-k b { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+@media (max-width: 900px) {
+  .ck-zf-knopf { display: inline-flex; }
+  .ck-zf:not(.is-open) { display: none; }
+  .ck-zf select.ck-input { flex: 1 1 45%; min-width: 0; max-width: none; }
+  .ck-zsum { grid-template-columns: 1fr 1fr; }
+}

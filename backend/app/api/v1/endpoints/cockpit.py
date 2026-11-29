@@ -627,14 +627,48 @@ def ohne_stempel(db, d0, d1):
              "hinweis": "geplant, nicht gestempelt"} for r in rows if (r["employee_id"], r["date"]) not in abw]
 
 
+SONDER_ARTEN = ("Grundreinigung", "Sonderreinigung", "Fensterreinigung")
+
+
+def _erfassung(r):
+    """Wie wurde gebucht (Filter Zeiten, Drazen 29.11.2026): terminal | push | auto | stempeln | manuell."""
+    n = (r.get("notes") or "").lstrip()
+    if r.get("quelle") == "terminal":
+        return "terminal"
+    if n.startswith("Push-Best"):
+        return "push"
+    if n.startswith("Auto-Booking"):
+        return "auto"
+    return "stempeln" if r.get("is_manual_entry") is False else "manuell"
+
+
+def _betrag(r, stunden, art):
+    """Betrag je Zeile wie die Abrechnung: Grund/Sonder/Fenster Std. x Satz der Buchung, Urlaub = Tagessatz der Buchung,
+    Krank 0 (laeuft ueber die Krankmeldung), sonst Std. x Stammblatt-Satz (Unterhalt, Lexware)."""
+    satz = float(r["hourly_rate"]) if r.get("hourly_rate") is not None else None
+    if art == "urlaub":
+        return round(satz, 2) if satz and satz > 0 else 0.0
+    if art == "krank":
+        return 0.0
+    if r.get("service_type") in SONDER_ARTEN:
+        return round(stunden * (satz if satz is not None else 20.0), 2)
+    return round(stunden * float(r.get("stammsatz") or 15.50), 2)
+
+
 def _zeile(r):
     hint = []
-    if r["check_out"] is None:
+    art = "urlaub" if r["object_id"] == OBJ_URLAUB else "krank" if r["object_id"] == OBJ_KRANK else "arbeit"
+    if art != "arbeit":
+        pass   # Urlaub/Krank-Eintraege haben kein Gehen - keine Pruefhinweise
+    elif r["check_out"] is None:
         hint.append("ohne Gehen")
     elif r["check_out"] < r["check_in"]:
         hint.append("Gehen vor Kommen")
     if r["billed_hours"] is not None and r["billed_hours"] < 0:
         hint.append("negative Stunden")
+    elif art == "arbeit" and r["billed_hours"] == 0 and r["check_out"] and r["check_out"] > r["check_in"]:
+        h = (r["check_out"] - r["check_in"]).total_seconds() / 3600
+        hint.append(f"0 Std. abgerechnet – Lohn zählt Dauer {h:.2f}".replace(".", ","))
     return {"id": r["id"], "datum": r["check_in"].date().isoformat(), "name": r["name"], "personal_nr": r["personal_nr"],
             "employee_id": r["employee_id"], "object_id": r["object_id"], "objekt": r["objekt"],
             "kommen": _hm(r["check_in"]), "gehen": _hm(r["check_out"]),
@@ -648,13 +682,27 @@ def _zeile(r):
             "verspaetet": verspaetet.hinweise(r),
             "hourly_rate": float(r["hourly_rate"]) if r.get("hourly_rate") is not None else None,
             "fahrt": r.get("km") is not None, "km": float(r["km"]) if r.get("km") is not None else None,
-            "hinweis": ", ".join(hint)}
+            "hinweis": ", ".join(hint), **_extra(r, art)}
+
+
+def _lohn_stunden(r):
+    """Stunden wie die Abrechnung (_berechne_stunden_split) und das klassische Journal: abgerechnete Std., bei 0/leer die
+    Dauer Kommen-Gehen; ohne Gehen 0. Grundlage fuer "Gesamt Stunden"/"Gesamt Betrag" in Zeiten (Drazen 29.11.2026)."""
+    if not r["check_in"] or not r["check_out"]:
+        return 0.0
+    return float(r["billed_hours"] or (r["check_out"] - r["check_in"]).total_seconds() / 3600)
+
+
+def _extra(r, art):
+    stunden = _lohn_stunden(r)   # ungerundet (Summen wie Abrechnung)
+    return {"buchungsart": art, "erfassung": _erfassung(r), "betrag": _betrag(r, stunden, art), "stunden_genau": round(stunden, 4),
+            "stammsatz": float(r["stammsatz"]) if r.get("stammsatz") is not None else None}
 
 
 _ZEIT_SELECT = f"""
         SELECT t.id, t.check_in, t.check_out, t.billed_hours, t.notes, t.is_manual_entry, t.object_id, t.service_type, t.schedule_id,
                t.quelle, t.kommen_handy, t.kommen_eingang, t.gehen_handy, t.gehen_eingang, t.hourly_rate,
-               (SELECT k.distance_km FROM km_daily_entries k WHERE k.time_entry_id = t.id ORDER BY k.id LIMIT 1) AS km, o.name AS objekt, e.first_name || ' ' || e.last_name AS name, e.personal_nr, t.employee_id,
+               (SELECT k.distance_km FROM km_daily_entries k WHERE k.time_entry_id = t.id ORDER BY k.id LIMIT 1) AS km, o.name AS objekt, e.first_name || ' ' || e.last_name AS name, e.personal_nr, t.employee_id, e.hourly_rate AS stammsatz,
                (SELECT coalesce(sum(extract(epoch FROM b.end_time - b.start_time)),0) FROM break_entries b
                  WHERE b.time_entry_id = t.id AND b.end_time IS NOT NULL) AS brk
           FROM time_entries t JOIN employees e ON e.id = t.employee_id LEFT JOIN objects o ON o.id = t.object_id"""
@@ -662,7 +710,7 @@ _ZEIT_SELECT = f"""
 
 @router.get("/zeiten")
 def zeiten(von: str = Query(None), bis: str = Query(None), pruef: str = Query(None), monat: str = Query(None),
-           db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
+           mit_abwesend: bool = Query(False), db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
     d1 = date.fromisoformat(bis) if bis else date.today()
     d0 = date.fromisoformat(von) if von else d1 - timedelta(days=6)
     if pruef == "ohne_stempel":
@@ -682,8 +730,10 @@ def zeiten(von: str = Query(None), bis: str = Query(None), pruef: str = Query(No
         where = f"(t.check_in::date BETWEEN :a AND :b OR t.check_out::date BETWEEN :a AND :b) AND {PRUEF_SQL[pruef]}"
     else:
         where = "t.check_in::date BETWEEN :a AND :b"
+    # Urlaub/Krank nur in der normalen Liste (Filter "Buchungsart", Drazen 29.11.2026), nie in den Pruefpunkten
+    abw = "" if pruef is None and mit_abwesend else f"AND coalesce(t.object_id,0) NOT IN ({OBJ_URLAUB},{OBJ_KRANK})"
     rows = _q(db, f"""{_ZEIT_SELECT}
-         WHERE {where} AND NOT coalesce(e.is_test,false) AND coalesce(t.object_id,0) NOT IN ({OBJ_URLAUB},{OBJ_KRANK})
+         WHERE {where} AND NOT coalesce(e.is_test,false) {abw}
          ORDER BY t.check_in DESC""", a=d0, b=d1)
     zu = _gesperrte_monate(db)
     eintraege = [_zeile(r) for r in rows]
