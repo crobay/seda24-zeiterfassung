@@ -12,6 +12,13 @@ export const schichtBody = (x) => ({ employee_id: Number(x.employee_id), object_
 // Ablegen dort, wo Zeiger/Finger ist (nicht nach groesster Ueberdeckung der gezogenen Karte); Tastatur: Ueberdeckung
 export const zielErkennung = (args) => { const p = pointerWithin(args); return p.length ? p : rectIntersection(args); };
 const istAbw = (s) => s.objekt === 'Urlaub' || s.objekt === 'Krank';
+// ISO-Kalenderwoche (KW 48 = Woche ab 23.11.2026), Drazen 29.11.2026
+export const isoKw = (isoD) => {
+  const d = new Date(isoD + 'T12:00:00');
+  d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
+  const j = new Date(d.getFullYear(), 0, 4);
+  return 1 + Math.round(((d - j) / 86400000 - 3 + ((j.getDay() + 6) % 7)) / 7);
+};
 const wtag = (isoD) => (new Date(isoD + 'T12:00:00').getDay() + 6) % 7;
 const dauer = (b, e) => { if (!b || !e) return 0; const [bh, bm] = b.split(':').map(Number); const [eh, em] = e.split(':').map(Number); return (((eh * 60 + em) - (bh * 60 + bm) + 1440) % 1440 || 1440) / 60; };
 const fmtH = (h) => String(Math.round(h * 100) / 100).replace('.', ',');
@@ -124,7 +131,7 @@ export default function Dienstplan() {
         const r = await api.post(`/dienstplan/${s.id}/verschieben`, { datum: zielDatum, employee_id: ma });
         const alt = r.data.alt;
         toast(t('dnd.moved', { name: wen, date: fmtDate(zielDatum, { weekday: 'short', day: '2-digit', month: '2-digit' }) }),
-          { undo: async () => { await api.put(`/dienstplan/${s.id}`, schichtBody(alt)); reload(); } });
+          { undo: async () => { await api.put(`/dienstplan/${s.id}`, { ...schichtBody(alt), trotzdem: true }); reload(); } });
       }
       reload();
     } catch (e) { toast(apiError(e), { tone: 'warn' }); }
@@ -147,7 +154,7 @@ export default function Dienstplan() {
   return (
     <>
       <div className="ck-page-head">
-        <div><h1>{t('dienstplan.title')}</h1><p>{data ? t('dienstplan.subtitle', { date: fmtDate(data.start, { day: 'numeric', month: 'long', year: 'numeric' }) }) : <Skeleton w={180} h={16} />}</p></div>
+        <div><h1>{t('dienstplan.title')}</h1><p>{data ? <><span className="ck-tag" style={{ marginRight: 8 }} data-kw>{t('dienstplan.kw', { n: isoKw(data.start) })}</span>{t('dienstplan.subtitle', { date: fmtDate(data.start, { day: 'numeric', month: 'long', year: 'numeric' }) })}</> : <Skeleton w={180} h={16} />}</p></div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button className="ck-btn ck-btn-icon" onClick={() => shift(-7)} aria-label={t('dienstplan.prev')}><ChevronLeft size={18} /></button>
           <button className="ck-btn" onClick={() => setStart(today)}>{t('dienstplan.today')}</button>
@@ -465,6 +472,7 @@ export function SchichtDialog({ id, neu, onClose, onDone, onDuplizieren, onZiel 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [confirmDel, setConfirmDel] = useState(false);
+  const [warnung, setWarnung] = useState(null);   // {text, aktion: 'save'|'del'}: schon gestempelt -> erst nach Bestaetigung
   useEffect(() => { if (id) api.get(`/schicht/${id}`).then((r) => { setF(r.data); setOrig(r.data); }).catch((e) => setErr(apiError(e))); }, [id]);
   const set = (k) => (e) => {
     const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -479,41 +487,46 @@ export function SchichtDialog({ id, neu, onClose, onDone, onDuplizieren, onZiel 
   const body = schichtBody;
   const name = (eid) => aus?.mitarbeiter.find((m) => String(m.id) === String(eid))?.name || '';
 
-  const save = async () => {
-    setBusy(true); setErr('');
+  const gestempelt = (e, aktion) => {
+    const d = e?.response?.data?.detail;
+    if (e?.response?.status === 409 && d?.code === 'gestempelt') { setWarnung({ text: d.text, aktion }); return true; }
+    return false;
+  };
+  const save = async (trotzdem = false) => {
+    setBusy(true); setErr(''); setWarnung(null);
     try {
       const fixNeu = (sid) => (!!f.fix !== !!orig?.fix || (!!f.fix && !!f.fix_14 !== !!orig?.fix_14))
         && api.put(`/dienstplan/${sid}/fix`, { fix: !!f.fix, alle_2_wochen: !!f.fix_14 });
       if (id) {
-        await api.put(`/dienstplan/${id}`, body(f));
+        await api.put(`/dienstplan/${id}`, { ...body(f), trotzdem: trotzdem || undefined });
         await fixNeu(id);
-        toast(t('dienstplan.saved', { name: name(f.employee_id), date: fmtDate(f.datum) }), { undo: async () => { await api.put(`/dienstplan/${id}`, body(orig)); onDone(); } });
+        toast(t('dienstplan.saved', { name: name(f.employee_id), date: fmtDate(f.datum) }), { undo: async () => { await api.put(`/dienstplan/${id}`, { ...body(orig), trotzdem: true }); onDone(); } });
       } else {
         const r = await api.post('/dienstplan', body(f));
         await fixNeu(r.data.id);
         toast(t('dienstplan.created', { name: r.data.name, date: fmtDate(r.data.datum) }), { undo: async () => { await api.delete(`/dienstplan/${r.data.id}`); onDone(); } });
       }
       onDone();
-    } catch (e) { setErr(apiError(e)); }
+    } catch (e) { if (!gestempelt(e, 'save')) setErr(apiError(e)); }
     setBusy(false);
   };
-  const del = async () => {
-    setBusy(true);
+  const del = async (trotzdem = false) => {
+    setBusy(true); setWarnung(null);
     try {
-      const r = await api.delete(`/dienstplan/${id}`);
+      const r = await api.delete(`/dienstplan/${id}`, { params: trotzdem ? { trotzdem: true } : undefined });
       toast(t('dienstplan.deleted', { name: r.data.alt.name, date: fmtDate(r.data.alt.datum) }), { undo: async () => { await api.post('/dienstplan', body(r.data.alt)); onDone(); } });
       onDone();
-    } catch (e) { setErr(apiError(e)); setBusy(false); }
+    } catch (e) { if (!gestempelt(e, 'del')) setErr(apiError(e)); setBusy(false); }
   };
 
   return (
     <Dialog title={id ? t('dienstplan.edit_title') : t('dienstplan.new_title')} onClose={onClose} footer={<>
-      {id && (confirmDel ? <button className="ck-btn" style={{ marginRight: 'auto', color: 'var(--ck-warn)', borderColor: 'var(--ck-warn)' }} disabled={busy} onClick={del}><Trash2 size={16} />{t('zeiten.delete_confirm')}</button>
+      {id && (confirmDel ? <button className="ck-btn" style={{ marginRight: 'auto', color: 'var(--ck-warn)', borderColor: 'var(--ck-warn)' }} disabled={busy} onClick={() => del()}><Trash2 size={16} />{t('zeiten.delete_confirm')}</button>
         : <button className="ck-btn ck-btn-ghost" style={{ marginRight: 'auto' }} onClick={() => setConfirmDel(true)}><Trash2 size={16} />{t('zeiten.delete')}</button>)}
       {id && orig && onZiel && <button className="ck-btn" onClick={() => onZiel({ ...orig, objekt: orig.objekt })}><MoveRight size={16} />{t('dnd.menu')}</button>}
       {id && orig && onDuplizieren && <button className="ck-btn" onClick={() => onDuplizieren(orig)}><Copy size={16} />{t('kopie.duplicate')}</button>}
       <button className="ck-btn" onClick={onClose}>{t('app.cancel')}</button>
-      <button className="ck-btn ck-btn-primary" disabled={busy || !f || !f.employee_id || !f.object_id || !f.datum || !zeitOk(f.beginn) || !zeitOk(f.ende)} onClick={save}>{t('app.save')}</button></>}>
+      <button className="ck-btn ck-btn-primary" disabled={busy || !f || !f.employee_id || !f.object_id || !f.datum || !zeitOk(f.beginn) || !zeitOk(f.ende)} onClick={() => save()}>{t('app.save')}</button></>}>
       {!f ? <SkeletonRows n={3} /> : (<>
         <label className="ck-field">{t('zeiten.name')}
           <select className="ck-input" value={f.employee_id} onChange={set('employee_id')} autoFocus={!id}>
@@ -537,6 +550,12 @@ export function SchichtDialog({ id, neu, onClose, onDone, onDuplizieren, onZiel 
         {f.fix && <div className="ck-subtle" style={{ marginTop: -4 }}>{t(f.fix_14 ? 'fix.hint_14' : 'fix.hint')}</div>}
         {id && f.employee_id && <Link className="ck-link ck-subtle" to={`/cockpit/mitarbeiter/${f.employee_id}`}>{t('dienstplan.to_profile')}</Link>}
       </>)}
+      {warnung && <div className="ck-callout" data-gestempelt-warnung><AlertTriangle size={18} style={{ flex: 'none' }} />
+        <div style={{ display: 'grid', gap: 8 }}>{warnung.text}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="ck-btn ck-btn-sm" style={{ color: 'var(--ck-warn)', borderColor: 'var(--ck-warn)' }} disabled={busy}
+              onClick={() => (warnung.aktion === 'del' ? del(true) : save(true))} data-trotzdem>{t(warnung.aktion === 'del' ? 'dienstplan.stamped_delete' : 'dienstplan.stamped_move')}</button>
+            <button className="ck-btn ck-btn-sm" onClick={() => setWarnung(null)}>{t('app.cancel')}</button></div></div></div>}
       {err && <div className="ck-callout"><AlertTriangle size={18} />{err}</div>}
     </Dialog>
   );

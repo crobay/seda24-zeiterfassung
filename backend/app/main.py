@@ -126,6 +126,11 @@ def _sperr_text(s):
 async def _monatssperre_db(request, exc):
     if getattr(exc.orig, "pgcode", None) == "SD423" or _sperr_text(exc):
         return _JSONResponse(status_code=423, content={"detail": _sperr_text(exc) or "Monat ist abgeschlossen"})
+    # Gehen vor Kommen (DB-Trigger migrations/gehen_vor_kommen.sql, SD400) -> 400 mit Klartext
+    if getattr(exc.orig, "pgcode", None) == "SD400" or "ZEITPRUEFUNG:" in str(exc):
+        s = str(exc)
+        return _JSONResponse(status_code=400, content={"detail": s[s.find("ZEITPRUEFUNG:") + 14:].split("\n")[0].strip()
+                                                       if "ZEITPRUEFUNG:" in s else "Gehen liegt vor Kommen"})
     logger.error(f"DB-Fehler {request.method} {request.url.path}: {exc}", exc_info=exc)
     return _JSONResponse(status_code=500, content={"detail": "Interner Fehler (Datenbank)"})
 
@@ -135,6 +140,9 @@ async def _monatssperre_http(request, exc):
     t = _sperr_text(exc.detail) if exc.status_code >= 400 else None
     if t:
         return _JSONResponse(status_code=423, content={"detail": t})
+    d = str(exc.detail or "") if exc.status_code >= 500 else ""
+    if "ZEITPRUEFUNG:" in d:   # weitergeworfener DB-Fehler "Gehen vor Kommen" -> 400
+        return _JSONResponse(status_code=400, content={"detail": d[d.find("ZEITPRUEFUNG:") + 14:].split("\n")[0].strip()})
     return await _http_handler(request, exc)
 
 

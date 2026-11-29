@@ -162,7 +162,8 @@ function Mini({ Icon, label, value, sub }) {
 function AssignDialog({ emp, existing, onClose, onDone }) {
   const { toast, me } = useApp();
   const { data: objs } = useApi('/objekte');
-  const [f, setF] = useState({ object_id: '', tracking_category: 'B', is_driver: true, distance_km: '' });
+  const kmGeld = emp.km_geld !== false;   // D0002 Dienstwagen: kein KM-Geld -> "eigenes Auto" gesperrt (Drazen 29.11.2026)
+  const [f, setF] = useState({ object_id: '', tracking_category: 'B', is_driver: kmGeld, distance_km: '' });
   const [needKm, setNeedKm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -173,7 +174,7 @@ function AssignDialog({ emp, existing, onClose, onDone }) {
   const save = async () => {
     setBusy(true); setErr('');
     try {
-      const body = { object_id: Number(f.object_id), tracking_category: f.tracking_category, is_driver: f.is_driver };
+      const body = { object_id: Number(f.object_id), tracking_category: f.tracking_category, is_driver: kmGeld && f.is_driver };
       if (needKm) body.distance_km = f.distance_km;
       const r = await api.post(`/mitarbeiter/${emp.id}/objekte`, body);
       toast(r.data.km_distance_id ? t('ma.assigned_km', { obj: obj?.name, km: f.distance_km }) : t('ma.assigned', { obj: obj?.name }), {
@@ -199,8 +200,9 @@ function AssignDialog({ emp, existing, onClose, onDone }) {
         <select className="ck-input" value={f.tracking_category} onChange={(e) => setF({ ...f, tracking_category: e.target.value })}>
           {['A', 'B', 'C'].map((k) => <option key={k} value={k}>{t(`kat.${k}`)}</option>)}
         </select></label>
-      <label style={{ display: 'flex', gap: 10, alignItems: 'center', fontWeight: 500 }}>
-        <input type="checkbox" checked={f.is_driver} onChange={(e) => setF({ ...f, is_driver: e.target.checked })} style={{ width: 20, height: 20 }} />{t('ma.assign_driver')}</label>
+      <label style={{ display: 'flex', gap: 10, alignItems: 'center', fontWeight: 500, opacity: kmGeld ? 1 : 0.55 }} title={kmGeld ? undefined : t('ma.no_km_money')}>
+        <input type="checkbox" checked={kmGeld && f.is_driver} disabled={!kmGeld} onChange={(e) => setF({ ...f, is_driver: e.target.checked })} style={{ width: 20, height: 20 }} data-eigenes-auto />{t('ma.assign_driver')}</label>
+      {!kmGeld && <div className="ck-subtle" style={{ marginTop: -4 }} data-kein-km-geld>{t('ma.no_km_money')}</div>}
       {needKm && <>
         <div className="ck-callout"><AlertTriangle size={20} style={{ flex: 'none' }} />{t('ma.assign_km_needed', { name: emp.name, obj: obj?.name })}</div>
         <label className="ck-field">{t('ma.assign_km')}

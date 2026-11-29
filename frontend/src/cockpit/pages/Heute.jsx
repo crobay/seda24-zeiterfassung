@@ -355,7 +355,9 @@ function Woche({ woche, className }) {
 function Abschluss({ a, className }) {
   // Monat aus dem Backend: bis zum Exporttag ist das der Vormonat
   const month = a?.monat ? new Date(`${a.monat}-01T12:00`).toLocaleDateString('de-DE', { month: 'long' }) : monthName();
-  const pct = a && a.ma_gesamt ? Math.round((a.ma_bestaetigt / a.ma_gesamt) * 100) : 0;
+  // Schritt 1 des Monatsabschlusses: x von 12 abgehakt (Drazen 29.11.2026); "Monat bestätigt" nur, solange es Bestätigungen gibt
+  const pct = a && a.ma_liste ? Math.round((a.ma_abgehakt / a.ma_liste) * 100) : 0;
+  const pctBest = a && a.ma_gesamt ? Math.round((a.ma_bestaetigt / a.ma_gesamt) * 100) : 0;
   return (
     <section className={`ck-card ${className}`} aria-labelledby="ab-h">
       <div className="ck-card-head"><h2 id="ab-h"><FileCheck2 size={20} />{t('ls.close', { month })}</h2></div>
@@ -366,11 +368,16 @@ function Abschluss({ a, className }) {
             <div><div style={{ fontWeight: 650 }}>{a.tage_bis_export === 0 ? t('ls.export_today') : t('ls.export_in', { n: a.tage_bis_export })}</div>
               <div className="ck-subtle">{t('ls.export_on', { date: fmtDate(a.exporttag, { weekday: 'short', day: '2-digit', month: '2-digit' }) })}</div></div>
           </div>
-          <div>
+          {a.ma_liste != null && <div data-ma-abgehakt>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: 15 }}>
+              <span style={{ fontWeight: 600 }}>{t('ls.ticked')}</span><span className="ck-num ck-muted">{t('ls.ticked_of', { n: a.ma_abgehakt, m: a.ma_liste })}</span></div>
+            <div className="ck-progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${pct}%` }} /></div>
+          </div>}
+          {a.ma_bestaetigt > 0 && <div data-ma-bestaetigt>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: 15 }}>
               <span style={{ fontWeight: 600 }}>{t('ls.confirmed')}</span><span className="ck-num ck-muted">{t('ls.confirmed_of', { n: a.ma_bestaetigt, m: a.ma_gesamt })}</span></div>
-            <div className="ck-progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${pct}%` }} /></div>
-          </div>
+            <div className="ck-progress" role="progressbar" aria-valuenow={pctBest} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${pctBest}%` }} /></div>
+          </div>}
         </div>
         <div className="ck-section-title" style={{ paddingTop: 0 }}>{t('ls.checks')}</div>
         <ul className="ck-checks">

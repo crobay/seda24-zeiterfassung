@@ -291,8 +291,10 @@ def ma_liste(db, y, m, haken=None):
     gebucht = {(r["e"], r["o"], r["d"]) for r in arbeit}
     geplant = {(r["e"], r["o"], r["d"]) for r in plan}
     strecke = {(r["e"], r["o"]) for r in _q(db, "SELECT employee_id AS e, object_id AS o FROM km_distances WHERE distance_km > 0")}
-    fahrer = _q(db, """SELECT DISTINCT a.employee_id AS e, a.object_id AS o, o.name AS objekt FROM employee_object_assignments a
-                       JOIN objects o ON o.id = a.object_id WHERE a.is_driver AND coalesce(a.is_active, true)
+    from app.services.buchung_art import km_geld_sql
+    fahrer = _q(db, f"""SELECT DISTINCT a.employee_id AS e, a.object_id AS o, o.name AS objekt FROM employee_object_assignments a
+                       JOIN objects o ON o.id = a.object_id JOIN employees e ON e.id = a.employee_id
+                       WHERE a.is_driver AND coalesce(a.is_active, true) AND {km_geld_sql('e')}
                        AND a.employee_id = ANY(:ids)""", ids=ids)
     jetzt = datetime.now()
 

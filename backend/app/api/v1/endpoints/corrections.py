@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, timedelta
 from app.db.database import get_db
 from app.models.models import CorrectionRequest, Employee, User, TimeEntry, Object
 from app.schemas.correction_schema import (
@@ -157,9 +157,21 @@ def process_correction(
         time_entry = correction.time_entry
         
         if correction.correction_type == "check_in":
+            alt_kommen = time_entry.check_in
             time_entry.check_in = datetime.fromisoformat(correction.new_value)
+            # Kommen auf anderen Tag: Gehen wandert um dieselben Tage mit (wie Cockpit/klassischer Dialog, Drazen 29.11.2026)
+            if alt_kommen and time_entry.check_out:
+                tage = (time_entry.check_in.date() - alt_kommen.date()).days
+                if tage:
+                    time_entry.check_out += timedelta(days=tage)
         elif correction.correction_type == "check_out":
             time_entry.check_out = datetime.fromisoformat(correction.new_value)
+        if correction.correction_type in ("check_in", "check_out") and time_entry.check_in and time_entry.check_out:
+            dauer = time_entry.check_out - time_entry.check_in
+            if dauer < timedelta(0) or dauer > timedelta(hours=16):
+                db.rollback()
+                raise HTTPException(status_code=400, detail="Gehen liegt vor Kommen – Korrektur nicht übernommen" if dauer < timedelta(0)
+                                    else "Mehr als 16 Stunden – Korrektur nicht übernommen, bitte Zeiten prüfen")
         elif correction.correction_type == "object":
             time_entry.object_id = int(correction.new_value)
         elif correction.correction_type == "delete":

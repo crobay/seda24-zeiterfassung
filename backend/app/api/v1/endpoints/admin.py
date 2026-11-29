@@ -86,6 +86,12 @@ def check_vacation_conflict(db: Session, employee_id: int, check_date):
     return None
 
 
+def _emp_label(db, employee_id):
+    """'Vorname Nachname (D0038)' fuer das Protokoll."""
+    r = db.execute(text("SELECT first_name || ' ' || last_name, personal_nr FROM employees WHERE id = :e"), {"e": employee_id}).fetchone()
+    return f"{r[0]} ({r[1]})" if r else str(employee_id)
+
+
 def _sched_snap(s):
     """Lesbarer Schnappschuss einer Schicht fuer das Audit-Log (old_value/new_value)."""
     if not s:
@@ -663,6 +669,9 @@ def update_schedule(schedule_id: int, data: dict, db: Session = Depends(get_db),
         raise HTTPException(status_code=404)
 
     old_schedule = {"datum": str(schedule.date), "zeit": f"{schedule.start_time.strftime('%H:%M')}-{schedule.end_time.strftime('%H:%M')}", "objekt_id": schedule.object_id, "status": schedule.status, "fahrer": bool(schedule.is_driver)}
+    # Mitarbeiter alt/neu ins Protokoll (Drazen 29.11.2026: Umhaengen 25.11. Kurd -> Ruzica war im Protokoll nicht zu sehen)
+    old_emp_id = schedule.employee_id
+    old_schedule["mitarbeiter"] = _emp_label(db, old_emp_id)
 
     # Update date if provided
     if "date" in data:
@@ -707,11 +716,14 @@ def update_schedule(schedule_id: int, data: dict, db: Session = Depends(get_db),
     from app.services.booking_service import log_audit
     emp = db.query(Employee).filter(Employee.id == schedule.employee_id).first()
     emp_name = f"{emp.first_name} {emp.last_name}" if emp else str(schedule.employee_id)
-    new_schedule = {"datum": str(schedule.date), "zeit": f"{schedule.start_time.strftime('%H:%M')}-{schedule.end_time.strftime('%H:%M')}", "objekt_id": schedule.object_id, "status": schedule.status, "fahrer": bool(schedule.is_driver)}
-    log_audit(db, admin.id, schedule.employee_id, 'schedule_updated',
+    new_schedule = {"datum": str(schedule.date), "zeit": f"{schedule.start_time.strftime('%H:%M')}-{schedule.end_time.strftime('%H:%M')}", "objekt_id": schedule.object_id, "status": schedule.status, "fahrer": bool(schedule.is_driver),
+                    "mitarbeiter": _emp_label(db, schedule.employee_id)}
+    umgehaengt = old_emp_id != schedule.employee_id
+    log_audit(db, admin.id, schedule.employee_id, 'schedule_reassigned' if umgehaengt else 'schedule_updated',
         entity_type='schedule', entity_id=schedule_id,
         old_value=old_schedule, new_value=new_schedule,
-        details=f"Dienstplan geändert: {emp_name}, {schedule.date}")
+        details=(f"Dienstplan umgehängt: {old_schedule['mitarbeiter']} → {new_schedule['mitarbeiter']}, {schedule.date}" if umgehaengt
+                 else f"Dienstplan geändert: {emp_name}, {schedule.date}"))
 
     db.commit()
     return {"status": "ok"}
@@ -741,7 +753,8 @@ def delete_schedule(schedule_id: int, db: Session = Depends(get_db), admin = Dep
     obj_name = obj.name if obj else '?'
     log_audit(db, admin.id, schedule.employee_id, 'schedule_deleted',
         entity_type='schedule', entity_id=schedule_id,
-        old_value={"datum": str(schedule.date), "zeit": f"{schedule.start_time.strftime('%H:%M')}-{schedule.end_time.strftime('%H:%M')}", "objekt": obj_name, "status": schedule.status},
+        old_value={"datum": str(schedule.date), "zeit": f"{schedule.start_time.strftime('%H:%M')}-{schedule.end_time.strftime('%H:%M')}", "objekt": obj_name, "status": schedule.status,
+                   "mitarbeiter": _emp_label(db, schedule.employee_id)},
         details=f"Dienstplan gelöscht: {emp_name}, {schedule.date}, {obj_name}")
 
     db.delete(schedule)

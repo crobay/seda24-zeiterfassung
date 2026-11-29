@@ -423,6 +423,8 @@ def akte(employee_id: int, db: Session = Depends(get_db), user=Depends(verify_ad
     if ol_scope.is_manager(user):
         stamm["stundenlohn"] = e["hourly_rate"]
         stamm["sondersatz"] = float(e["hourly_rate_basic"]) if e["hourly_rate_basic"] is not None else buchung_art.SONDERSATZ_STANDARD
+    km_geld = buchung_art.km_berechtigt(db, employee_id)   # D0002 Dienstwagen: keine KM-Strecke noetig (29.11.2026)
+    stamm["km_geld"] = km_geld
     objekte = _q(db, f"""
         SELECT a.id, a.object_id, o.name, a.tracking_category, a.is_driver, a.is_active, k.distance_km
           FROM employee_object_assignments a JOIN objects o ON o.id = a.object_id
@@ -453,7 +455,7 @@ def akte(employee_id: int, db: Session = Depends(get_db), user=Depends(verify_ad
     return {
         "stamm": stamm,
         "objekte": [{**dict(o), "distance_km": float(o["distance_km"]) if o["distance_km"] is not None else None,
-                     "km_fehlt": o["distance_km"] is None} for o in objekte],
+                     "km_fehlt": o["distance_km"] is None and km_geld} for o in objekte],
         "plan": [{"id": s["id"], "datum": s["date"].isoformat(), "tag": WOCHENTAG[s["date"].weekday()],
                   "beginn": _hm(s["start_time"]), "ende": _hm(s["end_time"]),
                   "objekt": "Urlaub" if s["object_id"] == OBJ_URLAUB else ("Krank" if s["object_id"] == OBJ_KRANK else s["objekt"])}
@@ -540,7 +542,10 @@ def objekt_zuteilen(employee_id: int, data: dict, db: Session = Depends(get_db),
         raise HTTPException(409, detail={"code": "schon_zugeteilt", "text": "Objekt ist bereits zugeteilt"})
     km = _q(db, "SELECT distance_km FROM km_distances WHERE employee_id = :e AND object_id = :o", e=employee_id, o=object_id)
     neu_km = None
-    if not km:
+    # Kein KM-Geld (D0002 Dienstwagen, gleiche Regel wie Lohn): nie "faehrt mit eigenem Auto", keine KM-Strecke noetig
+    km_geld = buchung_art.km_berechtigt(db, employee_id)
+    fahrer = bool(data.get("is_driver", True)) and km_geld
+    if not km and km_geld:
         dist = data.get("distance_km")
         if dist in (None, ""):
             raise HTTPException(409, detail={"code": "km_fehlt",
@@ -559,13 +564,13 @@ def objekt_zuteilen(employee_id: int, data: dict, db: Session = Depends(get_db),
                   details=f"KM-Strecke {dist} km beim Zuteilen im Cockpit hinterlegt")
     if exists:
         db.execute(text("""UPDATE employee_object_assignments SET is_active = true, tracking_category = :k,
-                           is_driver = :d WHERE id = :i"""), {"k": kat, "d": bool(data.get("is_driver", True)), "i": exists[0]["id"]})
+                           is_driver = :d WHERE id = :i"""), {"k": kat, "d": fahrer, "i": exists[0]["id"]})
         aid = exists[0]["id"]
     else:
         aid = db.execute(text("""INSERT INTO employee_object_assignments
                                  (employee_id, object_id, role, is_driver, is_active, tracking_category, created_at)
                                  VALUES (:e, :o, 'mitarbeiter', :d, true, :k, now()) RETURNING id"""),
-                         {"e": employee_id, "o": object_id, "d": bool(data.get("is_driver", True)), "k": kat}).scalar()
+                         {"e": employee_id, "o": object_id, "d": fahrer, "k": kat}).scalar()
     log_audit(db, user.id, employee_id, "assignment_created", entity_type="assignment", entity_id=aid,
               new_value={"object_id": object_id, "tracking_category": kat},
               details=f"Objekt {object_id} im Cockpit zugeteilt")
@@ -582,6 +587,7 @@ def objekte(db: Session = Depends(get_db), user=Depends(verify_admin_or_objektle
                (SELECT count(*) FROM employee_object_assignments a WHERE a.object_id = o.id AND coalesce(a.is_active,true)) AS ma,
                (SELECT count(*) FROM employee_object_assignments a JOIN employees e ON e.id = a.employee_id
                  WHERE a.object_id = o.id AND coalesce(a.is_active,true) AND coalesce(a.is_driver,false) AND e.is_active
+                   AND {buchung_art.km_geld_sql('e')}
                    AND NOT EXISTS (SELECT 1 FROM km_distances k WHERE k.employee_id = a.employee_id AND k.object_id = o.id)) AS ohne_km,
                (SELECT count(*) FROM schedules s WHERE s.object_id = o.id AND s.date = :d
                   AND s.status IN ('normal','vertretung')) AS schichten_heute
@@ -923,10 +929,40 @@ def schicht_anlegen(data: dict, db: Session = Depends(get_db), user=Depends(veri
     return schicht(r["id"], db=db, user=user)
 
 
+def _gestempelt_text(db, schedule_id, was):
+    """Schicht bis heute, zu der der MA schon gestempelt hat (eigene schedule_id oder gleicher MA/Objekt/Tag)?
+    Dann Warntext, sonst None (Drazen 29.11.2026: 25.11. Kurd -> Ruzica umgehaengt, obwohl Kurd gestempelt hatte)."""
+    s = _q(db, """SELECT s.employee_id, s.object_id, s.date, e.first_name || ' ' || e.last_name AS name, o.name AS objekt
+                     FROM schedules s JOIN employees e ON e.id = s.employee_id LEFT JOIN objects o ON o.id = s.object_id
+                    WHERE s.id = :i""", i=schedule_id)
+    if not s or not s[0]["date"] or s[0]["date"] > date.today():
+        return None
+    s = s[0]
+    te = _q(db, """SELECT check_in, check_out FROM time_entries WHERE schedule_id = :i
+                       OR (employee_id = :e AND object_id = :o AND check_in::date = :d) ORDER BY check_in LIMIT 1""",
+            i=schedule_id, e=s["employee_id"], o=s["object_id"], d=s["date"])
+    if not te:
+        return None
+    zeit = f"{_hm(te[0]['check_in'])}–{_hm(te[0]['check_out']) or 'offen'}"
+    return (f"{s['name']} hat am {s['date']:%d.%m.} bei {s['objekt'] or 'dem Objekt'} schon gestempelt ({zeit}). "
+            f"Die Buchung bleibt bei {s['name']}. Trotzdem {was}?")
+
+
+def _warnen_wenn_gestempelt(db, schedule_id, was, trotzdem):
+    if trotzdem:
+        return
+    w = _gestempelt_text(db, schedule_id, was)
+    if w:
+        raise HTTPException(409, detail={"code": "gestempelt", "text": w})
+
+
 @router.put("/dienstplan/{schedule_id}")
 def schicht_aendern(schedule_id: int, data: dict, db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
     from app.api.v1.endpoints.admin import update_schedule
     _pruefe_schicht(data)
+    alt = _q(db, "SELECT employee_id, date FROM schedules WHERE id = :i", i=schedule_id)
+    if alt and (int(data["employee_id"]) != alt[0]["employee_id"] or data["datum"] != alt[0]["date"].isoformat()):
+        _warnen_wenn_gestempelt(db, schedule_id, "umhängen", bool(data.get("trotzdem")))
     update_schedule(schedule_id, {"employee_id": int(data["employee_id"]), "object_id": int(data["object_id"]), "date": data["datum"],
                                   "start_time": data["beginn"], "end_time": data["ende"], "is_driver": bool(data.get("fahrer", True))},
                     db=db, admin=user)
@@ -934,9 +970,11 @@ def schicht_aendern(schedule_id: int, data: dict, db: Session = Depends(get_db),
 
 
 @router.delete("/dienstplan/{schedule_id}")
-def schicht_loeschen(schedule_id: int, db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
+def schicht_loeschen(schedule_id: int, trotzdem: bool = Query(False), db: Session = Depends(get_db),
+                     user=Depends(verify_admin_or_objektleiter)):
     from app.api.v1.endpoints.admin import delete_schedule
     alt = schicht(schedule_id, db=db, user=user)
+    _warnen_wenn_gestempelt(db, schedule_id, "löschen", trotzdem)
     delete_schedule(schedule_id, db=db, admin=user)
     return {"status": "geloescht", "alt": alt}
 
@@ -1153,6 +1191,9 @@ def schicht_verschieben(schedule_id: int, data: dict, db: Session = Depends(get_
         raise HTTPException(400, "Urlaub/Krank-Eintraege werden nicht verschoben")
     if _q(db, "SELECT 1 FROM time_entries WHERE schedule_id = :i LIMIT 1", i=schedule_id):
         raise HTTPException(409, "Auf diese Schicht wurde schon gestempelt – nicht verschiebbar")
+    w = _gestempelt_text(db, schedule_id, "verschieben")
+    if w:   # Ziehen ohne Rueckfrage: nur ueber "Bearbeiten" mit Bestaetigung
+        raise HTTPException(409, w.replace("Trotzdem verschieben?", "Nicht verschiebbar – bei Bedarf über „Bearbeiten“ ändern."))
     ziel = _d(data.get("datum") or alt["datum"], "datum")
     ma = int(data.get("employee_id") or alt["employee_id"])
     if ziel < date.today():
@@ -1270,7 +1311,7 @@ def km_strecken(fehlend: bool = Query(False), db: Session = Depends(get_db), use
           FROM employee_object_assignments a JOIN employees e ON e.id = a.employee_id JOIN objects o ON o.id = a.object_id
           LEFT JOIN km_distances k ON k.employee_id = a.employee_id AND k.object_id = a.object_id
          WHERE coalesce(a.is_active,true) AND e.is_active AND NOT coalesce(e.is_test,false) AND coalesce(o.is_active,true)
-           AND a.object_id NOT IN ({OBJ_URLAUB},{OBJ_KRANK}) {"AND k.id IS NULL AND coalesce(a.is_driver,false)" if fehlend else ""}
+           AND a.object_id NOT IN ({OBJ_URLAUB},{OBJ_KRANK}) {"AND k.id IS NULL AND coalesce(a.is_driver,false) AND " + buchung_art.km_geld_sql('e') if fehlend else ""}
          ORDER BY e.last_name, o.name""")
     return [{**dict(r), "distance_km": float(r["distance_km"]) if r["distance_km"] is not None else None} for r in rows]
 
@@ -1549,7 +1590,7 @@ def leitstelle(db: Session = Depends(get_db), user=Depends(verify_admin_or_objek
     p_ohne = _q(db, f"SELECT count(*) AS n {te_mon} AND t.check_out IS NULL AND t.check_in < now() - interval '14 hours'", a=a0, b=a1)[0]["n"]
     p_km = _q(db, """SELECT count(*) AS n FROM employee_object_assignments a JOIN employees e ON e.id = a.employee_id
                      WHERE coalesce(a.is_active,true) AND coalesce(a.is_driver,false) AND e.is_active AND NOT coalesce(e.is_test,false)
-                       AND a.object_id NOT IN (19, 999)
+                       AND a.object_id NOT IN (19, 999) AND """ + buchung_art.km_geld_sql('e') + """
                        AND NOT EXISTS (SELECT 1 FROM km_distances k WHERE k.employee_id = a.employee_id AND k.object_id = a.object_id)""")[0]["n"]
     p_nach = _q(db, "SELECT count(*) AS n FROM pending_bookings WHERE status = 'offen'")[0]["n"]
     p_ohne_st = len(ohne_stempel(db, a0, a1))
@@ -1561,8 +1602,18 @@ def leitstelle(db: Session = Depends(get_db), user=Depends(verify_admin_or_objek
         {"key": "km_fehlt", "n": p_km, "link": "/cockpit/objekte?pruef=km_fehlt"},
         {"key": "nachtraege", "n": p_nach, "link": "/cockpit#todo"},
     ]
+    # "x von 12 abgehakt" wie Monatsabschluss Schritt 1 (gleiche MA-Liste, Haken Stunden + KM) - Drazen 29.11.2026.
+    # Die Monatsbestaetigung per Telegram ist aus (seit 18.11.), ihre Zeile zeigt das Frontend nur bei Bestaetigungen.
+    from app.services import monatsabschluss as _ma
+    try:
+        mas = _ma.ma_liste(db, a0.year, a0.month)
+        ab_ok, ab_n = sum(1 for x in mas if x["haken_stunden"] and x["haken_km"]), len(mas)
+    except Exception as e:   # Monatsabschluss-Tabellen fehlen o. ae.: Kachel trotzdem zeigen
+        db.rollback()
+        ab_ok, ab_n = None, None
     abschluss = {"monat": monat, "exporttag": ex.isoformat(), "tage_bis_export": (ex - today).days,
                  "ma_gesamt": len(aktive_ma), "ma_bestaetigt": bestaetigt, "pruefpunkte": pruef,
+                 "ma_abgehakt": ab_ok, "ma_liste": ab_n,
                  "offen_gesamt": sum(x["n"] for x in pruef)}
 
     # 4) Stunden je MA: Soll (Plan ganzer Monat / bis heute) und Ist

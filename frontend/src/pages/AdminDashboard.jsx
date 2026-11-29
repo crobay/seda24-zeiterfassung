@@ -29,6 +29,16 @@ import GenehmigungenTab from "./GenehmigungenTab";
 import TelegramLogTab from "./TelegramLogTab";
 import api from '../services/api';
 
+// Speichern gesperrt bei Gehen vor Kommen oder mehr als 16 Std. (gleiche Pruefung wie Cockpit/Server, Drazen 29.11.2026)
+const zeitFehler = (b) => {
+  if (!b?.check_in || !b?.check_out) return null;
+  const h = (new Date(b.check_out) - new Date(b.check_in)) / 3600000;
+  if (Number.isNaN(h)) return null;
+  if (h < 0) return 'Gehen liegt vor Kommen – bitte Datum/Uhrzeit prüfen';
+  if (h > 16) return `${h.toFixed(2).replace('.', ',')} Std. – mehr als 16 Stunden, bitte prüfen`;
+  return null;
+};
+
 
   // ==================== JOURNAL TAB (NEU!) ====================
   
@@ -893,11 +903,14 @@ import api from '../services/api';
                 </button>
                 <button
                   onClick={handleSaveEdit}
-                  className="flex-1 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600"
+                  disabled={!!zeitFehler(editingBooking)}
+                  title={zeitFehler(editingBooking) || undefined}
+                  className="flex-1 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Speichern
                 </button>
               </div>
+              {zeitFehler(editingBooking) && <div className="px-6 pb-4 text-sm text-red-600">{zeitFehler(editingBooking)}</div>}
             </div>
           </div>
         )}

@@ -209,7 +209,7 @@ function SatzZelle({ r, onDone, auf, onAuf }) {
 export function BuchungDialog({ eintrag, neu, onClose, onDone }) {
   const { toast } = useApp();
   const { data: aus } = useApi('/auswahl');
-  const init = eintrag ? { employee_id: eintrag.employee_id, object_id: eintrag.object_id || '', datum: eintrag.gehen_datum && eintrag.hinweis.includes('Gehen vor Kommen') ? eintrag.gehen_datum : eintrag.datum,
+  const init = eintrag ? { employee_id: eintrag.employee_id, object_id: eintrag.object_id || '', datum: eintrag.datum,   // immer das Kommen-Datum (29.11.2026: alte Vorbelegung mit Gehen-Datum schob Buchungen zurueck)
     kommen: eintrag.kommen, gehen: eintrag.gehen || '', notes: eintrag.notes || '',
     art: ARTEN.includes(eintrag.service_type) ? eintrag.service_type : 'Unterhaltsreinigung', fahrt: !!eintrag.fahrt }
     : { employee_id: '', object_id: '', notes: '', art: 'Unterhaltsreinigung', fahrt: false, ...neu };
@@ -258,6 +258,7 @@ export function BuchungDialog({ eintrag, neu, onClose, onDone }) {
     return ((b - a + 1440) % 1440 || 1440) / 60;
   })();
   const fixed = eintrag?.hinweis?.includes('Gehen vor Kommen');
+  const zuLang = dauer != null && dauer > 16;   // gleiche Grenze wie der Server (max. 16 Std.)
   const gesperrt = !!eintrag?.gesperrt;   // abgeschlossener Monat: Server lehnt ab (423), hier gleich sichtbar
 
   const save = async () => {
@@ -293,9 +294,10 @@ export function BuchungDialog({ eintrag, neu, onClose, onDone }) {
       {eintrag && !gesperrt && (confirmDel ? <button className="ck-btn" style={{ marginRight: 'auto', color: 'var(--ck-warn)', borderColor: 'var(--ck-warn)' }} disabled={busy} onClick={del}><Trash2 size={16} />{t('zeiten.delete_confirm')}</button>
         : <button className="ck-btn ck-btn-ghost" style={{ marginRight: 'auto' }} onClick={() => setConfirmDel(true)}><Trash2 size={16} />{t('zeiten.delete')}</button>)}
       <button className="ck-btn" onClick={onClose}>{t('app.cancel')}</button>
-      <button className="ck-btn ck-btn-primary" disabled={gesperrt || busy || !eigenOk || !f.datum || !zeitOk(f.kommen) || !zeitOk(f.gehen) || (!eintrag && (!f.employee_id || !f.object_id))} onClick={save}>{t('app.save')}</button></>}>
+      <button className="ck-btn ck-btn-primary" disabled={gesperrt || busy || !eigenOk || zuLang || !f.datum || !zeitOk(f.kommen) || !zeitOk(f.gehen) || (!eintrag && (!f.employee_id || !f.object_id))} onClick={save} data-speichern>{t('app.save')}</button></>}>
       {gesperrt && <div className="ck-callout" data-gesperrt><Lock size={20} style={{ flex: 'none' }} />{t('zeiten.locked')}</div>}
-      {fixed && <div className="ck-callout"><AlertTriangle size={20} style={{ flex: 'none' }} />{t('zeiten.fix_hint', { kommen: fmtDate(eintrag.datum), gehen: fmtDate(eintrag.gehen_datum) })}</div>}
+      {fixed && <div className="ck-callout" data-fix-hint><AlertTriangle size={20} style={{ flex: 'none' }} />{t('zeiten.fix_hint', { kommen: fmtDate(eintrag.datum), gehen: fmtDate(eintrag.gehen_datum) })}</div>}
+      {zuLang && <div className="ck-callout" data-zu-lang><AlertTriangle size={20} style={{ flex: 'none' }} />{t('zeiten.too_long', { h: fmtNum(dauer, 2) })}</div>}
       {!eintrag && (
         <label className="ck-field">{t('zeiten.name')}
           <select className="ck-input" value={f.employee_id} onChange={set('employee_id')} autoFocus>

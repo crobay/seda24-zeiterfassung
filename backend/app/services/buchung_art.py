@@ -75,6 +75,15 @@ def km_berechtigt(db, employee_id):
     return pnr not in ma.OHNE_KM_ANHANG
 
 
+def km_geld_sql(e="e"):
+    """SQL-Bedingung "bekommt KM-Geld" fuer alle KM-Pruefungen (Objekte, Pruefliste, KM-Strecken, Monatsabschluss) -
+    dieselbe Regel wie Lohn/Export (Drazen 29.11.2026 11:24: D0002 Dienstwagen nicht als fehlende KM-Strecke melden).
+    e = Alias der Tabelle employees."""
+    from app.services import monatsabschluss as ma
+    liste = ", ".join("'" + p.replace("'", "") + "'" for p in sorted(ma.OHNE_KM_ANHANG)) or "''"
+    return f"coalesce({e}.personal_nr, '') NOT IN ({liste})"
+
+
 def _hm(t):
     return t.strftime("%H:%M") if t else None
 
