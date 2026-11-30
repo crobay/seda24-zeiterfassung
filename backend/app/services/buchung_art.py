@@ -13,6 +13,8 @@ SONDER_ARTEN = ("Grundreinigung", "Sonderreinigung", "Fensterreinigung")   # wie
 ARTEN = (UNTERHALT,) + SONDER_ARTEN                                          # Auswahl wie alte Ansicht
 ART_FEHLER = "Art: Unterhalts-, Grund-, Sonder- oder Fensterreinigung"
 SONDERSATZ_STANDARD = 20.0
+FENSTER = "Fensterreinigung"
+FENSTER_SATZ = 20.0   # Drazen 30.11.2026 21:16: "Fenster sind immer 20. Fertig." - unabhaengig vom Stammblatt/Sondersatz
 
 
 def ist_sonder(service_type):
@@ -31,12 +33,14 @@ def satz_pruefen(v):
 
 
 def satz(db, employee_id, object_id, service_type):
-    """Vorbelegung: Grund/Sonder/Fenster = MA-Sondersatz (hourly_rate_basic, Standard 20 €);
+    """Vorbelegung: Fenster immer 20 €; Grund/Sonder = MA-Sondersatz (hourly_rate_basic, Standard 20 €);
     Unterhalt = Satz der Objekt-Zuweisung (wie beim App-Stempel), sonst MA-Satz."""
     e = db.execute(text("""SELECT hourly_rate, hourly_rate_standard, hourly_rate_window, hourly_rate_basic
                              FROM employees WHERE id = :e"""), {"e": employee_id}).mappings().first()
     if not e:
         raise LookupError("Mitarbeiter nicht gefunden")
+    if service_type == FENSTER:
+        return FENSTER_SATZ
     if ist_sonder(service_type):
         return float(e["hourly_rate_basic"] or SONDERSATZ_STANDARD)
     a = db.execute(text("""SELECT custom_hourly_rate, custom_service_type FROM employee_object_assignments

@@ -357,7 +357,8 @@ class BookingService:
         if schedule and schedule.object:
             obj_name = schedule.object.name.upper() if schedule.object.name else ""
             if any(kw in obj_name for kw in ['FENSTER', 'WINDOW']):
-                return employee.hourly_rate_window or 20.00
+                from app.services.buchung_art import FENSTER_SATZ
+                return FENSTER_SATZ   # Fenster immer 20 € (Drazen 30.11.2026)
             elif any(kw in obj_name for kw in ['GRUND', 'BASIC']):
                 return employee.hourly_rate_basic or 20.00
         return employee.hourly_rate or employee.hourly_rate_standard or 15.00

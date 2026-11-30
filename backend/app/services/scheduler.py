@@ -500,6 +500,9 @@ def auto_book_category_a():
                     svc = 'Grundreinigung'
                 else:
                     svc = 'Unterhaltsreinigung'
+            if svc == 'Fensterreinigung':   # Fenster immer 20 € (Drazen 30.11.2026)
+                from app.services.buchung_art import FENSTER_SATZ
+                rate = FENSTER_SATZ
 
             entry = TimeEntry(
                 employee_id=sched.employee_id,

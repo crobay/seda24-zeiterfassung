@@ -555,7 +555,8 @@ def get_hourly_rate_for_object(employee, object_name):
     """Ermittelt Stundensatz basierend auf Objektname"""
     service_type = get_service_type_for_object(object_name)
     if service_type == 'Fensterreinigung':
-        return employee.hourly_rate_window if hasattr(employee, 'hourly_rate_window') else 20.00
+        from app.services.buchung_art import FENSTER_SATZ
+        return FENSTER_SATZ   # Fenster immer 20 € (Drazen 30.11.2026)
     elif service_type == 'Grundreinigung':
         return employee.hourly_rate_basic if hasattr(employee, 'hourly_rate_basic') else 20.00
     # Buero/Zentrale -> Fensterreinigung-Rate
@@ -1703,7 +1704,8 @@ def get_service_types(
 
     # MA-spezifische Raten (Fallback auf Defaults)
     rate_standard = employee.hourly_rate_standard if employee else 15.00
-    rate_window = employee.hourly_rate_window if employee else 20.00
+    from app.services.buchung_art import FENSTER_SATZ
+    rate_window = FENSTER_SATZ   # Fenster immer 20 € (Drazen 30.11.2026)
     rate_basic = employee.hourly_rate_basic if employee else 20.00
 
     return [

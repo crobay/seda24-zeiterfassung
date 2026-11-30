@@ -11,6 +11,7 @@ import os
 from dotenv import load_dotenv
 from app.api.v1.endpoints.auth import get_current_user
 from app.core.security import get_password_hash
+from app.services import buchung_art
 from collections import defaultdict
 
 load_dotenv()
@@ -2431,7 +2432,7 @@ def create_manual_booking(data: dict, db: Session = Depends(get_db), admin = Dep
     if data.get('hourly_rate') is not None and float(data['hourly_rate']) > 0:
         hourly_rate = float(data['hourly_rate'])
     elif service_type in ('Fensterreinigung',):
-        hourly_rate = employee.hourly_rate_window or 20.00
+        hourly_rate = buchung_art.FENSTER_SATZ   # Fenster immer 20 € (Drazen 30.11.2026)
     elif service_type in ('Grundreinigung',):
         hourly_rate = employee.hourly_rate_basic or 20.00
     else:
@@ -6317,7 +6318,7 @@ def get_pending_bookings(
         # Stundensatz vorschlagen: Objektzuweisung > MA-Satz > Standard > Fallback
         base_rate = float(row.obj_custom_rate or row.emp_hourly_rate or row.hourly_rate_standard or 15.0)
         if row.service_type in ('Fensterreinigung',):
-            suggested_rate = float(row.hourly_rate_window or 20.0)
+            suggested_rate = buchung_art.FENSTER_SATZ   # Fenster immer 20 € (Drazen 30.11.2026)
         elif row.service_type in ('Sonderreinigung', 'Grundreinigung'):
             suggested_rate = float(row.hourly_rate_basic or 20.0)
         else:
