@@ -1,5 +1,5 @@
 // NUR DEV: Terminal-Modus (Drazen 24.11.2026) im Browser - Android-Tablet quer, Test-Objekt 25 (TEST BrowserStack), T9999.
-// Ablauf: Einrichtung (Login gemockt mit echtem DEV-Admin-Token) -> Start -> Andere MA -> PIN falsch/richtig -> KOMMEN ✓
+// Ablauf: Einrichtung (Login gemockt mit echtem DEV-Admin-Token) -> Start (T9999 per Dienstplan) -> PIN falsch/richtig -> KOMMEN ✓
 // -> nach 5 s Start, Kachel "da seit" -> GEHEN ✓ -> DB: quelle='terminal', Server-Zeit, kein client_id.
 // Kein WLAN (offline + Captive Portal) -> roter Hinweis, nichts gebucht. Cockpit-Seite Terminal (PIN, Widerrufen).
 // Am Ende werden Testbuchungen, Test-Terminals und die T9999-PIN in dev_cockpit geloescht.
@@ -31,6 +31,9 @@ const EMAIL = sql(`SELECT u.email FROM users u JOIN employees e ON e.user_id = u
 const MA_TOKEN = execFileSync('venv/bin/python', ['../tools/dev_token.py', EMAIL]).toString().trim().split('\n').pop();
 await fetch(`${API}/terminal/mein-pin`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${MA_TOKEN}` }, body: JSON.stringify({ pin: PIN, pin2: PIN }) });
 
+// Terminal zeigt nur MA laut Dienstplan (seit 30.11.2026 20:33): T9999 heute an Objekt 25 einplanen, am Ende wieder weg
+const SCHED = sql(`INSERT INTO schedules (employee_id, object_id, date, start_time, end_time, planned_hours, status, notes)
+                   VALUES (${EMP}, 25, current_date, '00:05', '23:55', 23.8, 'normal', 'Terminal-Browsertest') RETURNING id`).split('\n')[0];
 const browser = await chromium.launch();
 const ctx = await browser.newContext({
   viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.5, hasTouch: true, isMobile: true,
@@ -59,7 +62,7 @@ try {
   await page.selectOption('[data-term-objektwahl]', '25');
   await page.fill('[data-term-geraetename]', 'Browsertest Tablet');
   await page.click('[data-term-registrieren]');
-  await page.waitForSelector('[data-term-andere]');
+  await page.waitForSelector('[data-term-start]');
   await page.unroute('**/api/v1/auth/login');
   const kopf = await page.waitForFunction(() => document.querySelector('[data-term-objekt]')?.textContent.includes('TEST BrowserStack'), null, { timeout: 8000 }).then(() => true, () => false);
   ok('registriert, Startbildschirm', kopf);
@@ -68,8 +71,6 @@ try {
   await shot('02_start');
 
   console.log('Kommen');
-  await page.click('[data-term-andere]');
-  await page.fill('[data-term-suche]', 'Test iPh');
   await page.waitForSelector('[data-term-kachel="Test iPhone"]');
   await shot('03_suche');
   await page.click('[data-term-kachel="Test iPhone"]');
@@ -92,12 +93,10 @@ try {
   ok("quelle='terminal', Objekt 25, kein client_id", quelle === 'terminal' && obj === '25' && cid === '');
   ok('Server-Uhrzeit (±5 s)', Math.abs(Number(ts) - vorher.getTime() / 1000) < 5 || Math.abs(Number(ts) - (vorher.getTime() / 1000 + 3600)) < 5, ts);
   const t0 = Date.now();
-  await page.waitForSelector('[data-term-andere]', { timeout: 8000 });
+  await page.waitForSelector('[data-term-start]', { timeout: 8000 });
   ok('nach ~5 s zurueck zum Start', Date.now() - t0 > 3500, `${Date.now() - t0} ms`);
 
   console.log('Gehen');
-  await page.click('[data-term-andere]');
-  await page.fill('[data-term-suche]', 'Test iPh');
   await page.waitForSelector('[data-term-kachel="Test iPhone"]');
   ok('Kachel zeigt "da seit"', (await page.textContent('[data-term-kachel="Test iPhone"]')).includes('da seit'));
   await page.click('[data-term-kachel="Test iPhone"]');
@@ -110,7 +109,7 @@ try {
   await shot('08_gehen_ok');
   ok('Buchung geschlossen', sql(`SELECT check_out IS NOT NULL FROM time_entries WHERE id = ${eid}`) === 't');
   await page.click('[data-term-fertig]');   // Tippen = sofort zurueck
-  await page.waitForSelector('[data-term-andere]');
+  await page.waitForSelector('[data-term-start]');
 
   console.log('Kein WLAN');
   await ctx.setOffline(true);
@@ -128,8 +127,6 @@ try {
   ok('Netz zurueck: Hinweis weg', true);
 
   console.log('Netz weg beim Stempeln');
-  await page.click('[data-term-andere]');
-  await page.fill('[data-term-suche]', 'Test iPh');
   await page.click('[data-term-kachel="Test iPhone"]');
   await tippePin(PIN);
   await page.waitForSelector('[data-term-knopf="kommen"]');
@@ -177,6 +174,7 @@ try {
   sql(`DELETE FROM time_entries WHERE employee_id = ${EMP} AND id > ${START_ID}`);
   sql(`DELETE FROM terminal_geraete WHERE id > ${START_G}`);
   sql(`DELETE FROM terminal_pin WHERE employee_id = ${EMP}`);
+  sql(`DELETE FROM schedules WHERE id = ${SCHED}`);
   console.log(fehler ? `FEHLER: ${fehler}` : 'ALLES OK');
   process.exit(fehler ? 1 : 0);
 }

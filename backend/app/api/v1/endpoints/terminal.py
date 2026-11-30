@@ -28,6 +28,16 @@ def _fehler(e):
     raise HTTPException(400, str(e))
 
 
+def _ma(db, g, eid):
+    """MA fuer dieses Terminal: aktiv und heute hier im Dienstplan (oder hier eingestempelt)."""
+    ma = tm.mitarbeiter(db, g, eid)
+    if not ma:
+        raise HTTPException(404, "Mitarbeiter nicht gefunden")
+    if not tm.hier_erlaubt(db, g, eid):
+        raise HTTPException(403, tm.NICHT_EINGEPLANT)
+    return ma
+
+
 def _geraet(request: Request, x_terminal_token: str = Header(None), db: Session = Depends(get_db)):
     g = tm.geraet(db, x_terminal_token, get_client_ip(request))
     if not g:
@@ -57,18 +67,11 @@ def start(g=Depends(_geraet), db: Session = Depends(get_db)):
     return tm.start(db, g)
 
 
-@router.get("/suche")
-def suche(q: str = "", g=Depends(_geraet), db: Session = Depends(get_db)):
-    return {"treffer": tm.suche(db, g, q)}
-
-
 @router.post("/pin")
 def pin(data: dict, g=Depends(_geraet), db: Session = Depends(get_db)):
     """PIN pruefen -> Stempel-Schein (90 Sek) + was der grosse Knopf anbietet (kommen/gehen)."""
     eid = int(data.get("employee_id") or 0)
-    ma = tm.mitarbeiter(db, g, eid)
-    if not ma:
-        raise HTTPException(404, "Mitarbeiter nicht gefunden")
+    ma = _ma(db, g, eid)
     try:
         ok = tm.pin_pruefen(db, g, eid, data.get("pin"))
     except (ValueError, LookupError) as x:
@@ -87,9 +90,7 @@ def pin_neu(data: dict, g=Depends(_geraet), db: Session = Depends(get_db)):
     eid = tm.wechsel_schein_pruefen(data.get("wechsel_schein"), g["id"])
     if not eid:
         raise HTTPException(401, "Zeit abgelaufen – bitte Namen und Start-PIN noch einmal")
-    ma = tm.mitarbeiter(db, g, eid)
-    if not ma:
-        raise HTTPException(404, "Mitarbeiter nicht gefunden")
+    ma = _ma(db, g, eid)
     try:
         tm.eigene_setzen(db, eid, data.get("pin"), data.get("pin2"), ma["user_id"], f"Terminal '{g['name']}'")
     except ValueError as x:
@@ -114,8 +115,8 @@ async def stempeln(data: dict, request: Request, g=Depends(_geraet), db: Session
     eid = tm.schein_pruefen(data.get("schein"), g["id"])
     if not eid:
         raise HTTPException(401, "Zeit abgelaufen – bitte Namen und PIN noch einmal")
-    ma = tm.mitarbeiter(db, g, eid)
-    user = db.query(User).filter(User.id == ma["user_id"]).first() if ma else None
+    ma = _ma(db, g, eid)
+    user = db.query(User).filter(User.id == ma["user_id"]).first()
     if not user:
         raise HTTPException(404, "Mitarbeiter nicht gefunden")
     aktion = data.get("aktion")

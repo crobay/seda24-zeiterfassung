@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { API_URL } from '../config';
-import { Check, WifiOff, Search, X, Delete, LogIn, LogOut, UserRound, Lock } from 'lucide-react';
+import { Check, WifiOff, X, Delete, LogIn, LogOut, UserRound, Lock } from 'lucide-react';
 
 // Terminal-Modus (Drazen 24.11.2026): festes Tablet am Objekt (erst Lidl Neu Bie2). MA tippt Namen + 4-stellige PIN,
 // dann EIN grosser Knopf Kommen/Gehen. Nur online, Server-Uhrzeit zaehlt, keine Warteschlange.
@@ -122,46 +122,21 @@ function Kachel({ k, onClick }) {
   );
 }
 
-function StartSeite({ start, onWahl, onSuche }) {
+// Nur wer heute laut Dienstplan hier eingeteilt ist (oder hier eingestempelt ist); keine Namenssuche.
+// Einspringer: Rosi oder Drazen tragen ihn im Dienstplan ein, dann erscheint er beim naechsten Abgleich (Drazen 30.11.2026 20:33).
+function StartSeite({ start, onWahl }) {
   const kacheln = start?.kacheln || [];
   return (
-    <div style={S.inhalt}>
-      <div style={{ fontSize: 30, fontWeight: 700, marginBottom: 18, color: NAVY }}>Bitte auf deinen Namen tippen</div>
+    <div style={S.inhalt} data-term-start>
+      <div style={{ fontSize: 30, fontWeight: 700, marginBottom: 18, color: NAVY }}>{kacheln.length ? 'Bitte auf deinen Namen tippen' : 'Heute ist hier niemand eingeplant'}</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 18 }}>
         {kacheln.map((k) => <Kachel key={k.employee_id} k={k} onClick={onWahl} />)}
-        <button type="button" onClick={onSuche} data-term-andere
-          style={{ ...S.kachel, borderStyle: 'dashed', borderColor: NAVY, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 14, background: '#f8fafc' }}>
-          <Search size={34} color={NAVY} /><span style={{ fontSize: 28, fontWeight: 800, color: NAVY }}>Andere Mitarbeiter</span>
-        </button>
       </div>
-      {!kacheln.length && <div style={{ fontSize: 22, color: '#475569', marginTop: 22 }}>Heute ist hier niemand eingeplant – über „Andere Mitarbeiter“ den eigenen Namen suchen.</div>}
+      <div style={{ fontSize: 20, color: '#475569', marginTop: 24 }} data-term-hinweis>Dein Name fehlt? Bitte Rosi oder Drazen anrufen – sie tragen dich im Dienstplan ein, dann erscheinst du hier.</div>
     </div>
   );
 }
 
-function SucheSeite({ token, onWahl, onZurueck, onNetz }) {
-  const [q, setQ] = useState('');
-  const [treffer, setTreffer] = useState([]);
-  useEffect(() => {
-    if (q.trim().length < 2) { setTreffer([]); return undefined; }
-    const i = setTimeout(() => {
-      rufe(`/terminal/suche?q=${encodeURIComponent(q.trim())}`, { token }).then((r) => setTreffer(r.treffer)).catch((e) => { if (e instanceof KeinNetz) onNetz(false); });
-    }, 250);
-    return () => clearTimeout(i);
-  }, [q, token]); // eslint-disable-line
-  return (
-    <div style={S.inhalt}>
-      <div style={{ display: 'flex', gap: 16, alignItems: 'center', marginBottom: 18 }}>
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Vor- oder Nachname eingeben" style={S.eingabe} data-term-suche aria-label="Name suchen" />
-        <button type="button" style={S.zweit} onClick={onZurueck}><X size={28} />Zurück</button>
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 18 }}>
-        {treffer.map((k) => <Kachel key={k.employee_id} k={k} onClick={onWahl} />)}
-      </div>
-      {q.trim().length >= 2 && !treffer.length && <div style={{ fontSize: 22, color: '#475569' }}>Niemand gefunden.</div>}
-    </div>
-  );
-}
 
 // Start-PIN erkannt (Drazen 30.11.2026): erst eigene PIN zweimal, dann stempeln. Gleiche Regeln wie in der App.
 const LEICHT = new Set([...'0123456789'].map((d) => d.repeat(4))
@@ -331,7 +306,7 @@ export default function Terminal() {
   const [start, setStart] = useState(null);
   const [online, setOnline] = useState(true);
   const [versatz, setVersatz] = useState(0);
-  const [seite, setSeite] = useState('start');   // start | suche | pin | knopf | fertig
+  const [seite, setSeite] = useState('start');   // start | pin | knopf | fertig
   const [ma, setMa] = useState(null);
   const [info, setInfo] = useState(null);
   const [ergebnis, setErgebnis] = useState(null);
@@ -440,8 +415,7 @@ export default function Terminal() {
   return (
     <div style={S.seite} data-terminal>
       <Kopf start={start} versatz={versatz} onLangDruck={() => setAbmelden(true)} />
-      {seite === 'start' && <StartSeite start={start} onWahl={wahl} onSuche={() => setSeite('suche')} />}
-      {seite === 'suche' && <SucheSeite token={token} onWahl={wahl} onZurueck={zumStart} onNetz={setOnline} />}
+      {seite === 'start' && <StartSeite start={start} onWahl={wahl} />}
       {seite === 'pin' && ma && <PinSeite ma={ma} fehler={fehler} busy={busy} onPin={pinPruefen} onZurueck={zumStart} />}
       {seite === 'pinneu1' && ma && <PinSeite key="neu1" ma={ma} fehler={fehler} busy={busy} onPin={neuErste} onZurueck={zumStart} titel="Neue eigene PIN"
         hinweis="Das war deine Start-PIN. Lege jetzt deine eigene 4-stellige PIN fest (nicht 1234, 0000 oder gleiche Ziffern)." />}

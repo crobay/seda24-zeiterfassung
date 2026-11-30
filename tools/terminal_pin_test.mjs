@@ -31,6 +31,9 @@ const api = async (m, p, body, tk = TOKEN, extra = {}) => {
 if (sql(`SELECT count(*) FROM time_entries WHERE employee_id = ${EMP} AND check_out IS NULL`) !== '0') { console.log('T9999 ist eingestempelt - Abbruch'); process.exit(1); }
 if (sql(`SELECT count(*) FROM terminal_pin WHERE employee_id = ${EMP}`) !== '0') { console.log('T9999 hat schon eine PIN - Abbruch'); process.exit(1); }
 
+// Terminal zeigt nur MA laut Dienstplan (seit 30.11.2026 20:33): T9999 heute an Objekt 25 einplanen, am Ende wieder weg
+const SCHED = sql(`INSERT INTO schedules (employee_id, object_id, date, start_time, end_time, planned_hours, status, notes)
+                   VALUES (${EMP}, 25, current_date, '00:05', '23:55', 23.8, 'normal', 'Terminal-Browsertest') RETURNING id`).split('\n')[0];
 const browser = await chromium.launch();
 const jsFehler = [];
 const neueSeite = async (w, h, mobil, ua) => {
@@ -99,10 +102,9 @@ try {
   await tab.goto(`${BASE}/terminal`);
   const tippe = async (pin) => { for (const z of pin) await tab.click(`[data-term-taste="${z}"]`); };
   const waehle = async () => {
-    await tab.click('[data-term-andere]'); await tab.fill('[data-term-suche]', 'Test iPh');
     await tab.click('[data-term-kachel="Test iPhone"]'); await tab.waitForSelector('[data-term-pin-name]');
   };
-  await tab.waitForSelector('[data-term-andere]', { timeout: 20000 });
+  await tab.waitForSelector('[data-term-start]', { timeout: 20000 });
   await waehle();
   await tippe(startPin2);
   await tab.waitForFunction(() => document.querySelector('[data-term-pin-titel]')?.textContent.includes('Neue eigene PIN'), null, { timeout: 8000 });
@@ -126,7 +128,7 @@ try {
   await tab.click('[data-term-knopf="kommen"]');
   await tab.waitForSelector('[data-term-fertig="kommen"]');
   ok('KOMMEN gebucht (quelle terminal)', sql(`SELECT count(*) FROM time_entries WHERE employee_id = ${EMP} AND id > ${START_ID} AND quelle = 'terminal'`) === '1');
-  await tab.click('[data-term-fertig]'); await tab.waitForSelector('[data-term-andere]');
+  await tab.click('[data-term-fertig]'); await tab.waitForSelector('[data-term-start]');
   await waehle();
   await tippe(startPin2);
   await tab.waitForSelector('[data-term-fehler]');
@@ -186,6 +188,7 @@ try {
   sql(`DELETE FROM time_entries WHERE employee_id = ${EMP} AND id > ${START_ID}`);
   sql(`DELETE FROM terminal_geraete WHERE id > ${START_G}`);
   sql(`DELETE FROM terminal_pin WHERE employee_id = ${EMP}`);
+  sql(`DELETE FROM schedules WHERE id = ${SCHED}`);
   console.log(fehler ? `FEHLER: ${fehler}` : 'ALLES OK');
   process.exit(fehler ? 1 : 0);
 }

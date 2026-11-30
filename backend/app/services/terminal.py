@@ -355,17 +355,18 @@ def _kachel(db, r, object_id):
             "fertig": f"{heute_fertig['check_in']:%H:%M}–{heute_fertig['check_out']:%H:%M}" if heute_fertig else None}
 
 
-def suche(db, g, q):
-    q = (q or "").strip()
-    if len(q) < 2:
-        return []
-    rows = _q(db, f"""
-        SELECT e.id, e.first_name, e.last_name, NULL::time AS start_time, NULL::time AS end_time, {_kat_sql()} AS kat
-          FROM employees e JOIN users u ON u.id = e.user_id
-         WHERE coalesce(e.is_active, true) AND (NOT coalesce(e.is_test, false) OR :t)
-           AND (e.first_name || ' ' || e.last_name ILIKE :q OR e.last_name || ' ' || e.first_name ILIKE :q)
-         ORDER BY e.first_name, e.last_name LIMIT 12""", q=f"%{q}%", o=g["object_id"], t=g["test_objekt"])
-    return [_kachel(db, r, g["object_id"]) for r in rows]
+NICHT_EINGEPLANT = "Du bist heute hier nicht im Dienstplan – bitte Rosi oder Drazen anrufen, sie tragen dich ein"
+
+
+def hier_erlaubt(db, g, employee_id):
+    """Nur wer heute laut Dienstplan an diesem Objekt eingeteilt ist oder hier gerade eingestempelt ist (zum Gehen).
+    Einspringer: im Dienstplan eintragen, dann erscheint der Name sofort (Drazen 30.11.2026 20:33). Keine Namenssuche."""
+    return bool(_q(db, """
+        SELECT 1 WHERE EXISTS (SELECT 1 FROM schedules s WHERE s.employee_id = :e AND s.object_id = :o AND s.date = :d
+                                  AND s.status IN ('normal', 'vertretung'))
+                    OR EXISTS (SELECT 1 FROM time_entries t WHERE t.employee_id = :e AND t.object_id = :o
+                                  AND t.check_out IS NULL AND t.check_in > now() - interval '16 hours')""",
+                   e=employee_id, o=g["object_id"], d=datetime.now().date()))
 
 
 def ist_auto(db, employee_id, object_id):
