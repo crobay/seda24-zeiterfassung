@@ -402,33 +402,9 @@ class BookingService:
         return other_schedules == 0
 
     def _book_km(self, employee_id: int, object_id: int, entry_date, time_entry_id: int):
-        """KM-Eintrag erstellen wenn Distanz konfiguriert. Bei Duplikat updaten."""
-        from app.models.models import KmDistance
-
-        km_dist = self.db.query(KmDistance).filter(
-            KmDistance.employee_id == employee_id,
-            KmDistance.object_id == object_id,
-        ).first()
-
-        if not km_dist or km_dist.distance_km <= 0:
-            logger.info(f"KM: Keine Distanz fuer emp={employee_id}, obj={object_id}")
-            return
-
-        amount = round(km_dist.distance_km * (km_dist.rate_per_km or 0.30), 2)
-
-        # INSERT ON CONFLICT: Bei Duplikat (employee_id+date+object_id) updaten
-        self.db.execute(text("""
-            INSERT INTO km_daily_entries
-            (employee_id, object_id, time_entry_id, date, distance_km, amount, is_billable, is_longest_trip)
-            VALUES (:emp_id, :obj_id, :te_id, :entry_date, :dist, :amount, TRUE, FALSE)
-            ON CONFLICT (employee_id, date, object_id)
-            DO UPDATE SET time_entry_id = :te_id, distance_km = :dist, amount = :amount
-        """), {
-            "emp_id": employee_id,
-            "obj_id": object_id,
-            "te_id": time_entry_id,
-            "entry_date": entry_date,
-            "dist": km_dist.distance_km,
-            "amount": amount,
-        })
-        logger.info(f"KM gebucht: emp={employee_id}, obj={object_id}, {km_dist.distance_km}km, {amount}EUR")
+        """KM wie beim normalen Stempeln (services/km_buchen): eine Zeile je MA/Tag/Objekt, nur die weiteste Fahrt
+        abrechenbar - frueher is_longest_trip=false, dann fehlte die Fahrt im KM-PDF (Drazen 30.11.2026)."""
+        from app.services.km_buchen import km_fuer_buchung
+        km = km_fuer_buchung(self.db, time_entry_id, commit=False)
+        logger.info(f"KM gebucht: emp={employee_id}, obj={object_id}, {km} km" if km is not None else
+                    f"KM: keine Strecke fuer emp={employee_id}, obj={object_id}")

@@ -2240,6 +2240,7 @@ def update_booking(booking_id: int, data: dict, db: Session = Depends(get_db), a
     emp = db.query(Employee).filter(Employee.id == entry.employee_id).first()
     emp_name = f"{emp.first_name} {emp.last_name}" if emp else str(entry.employee_id)
     old_vals = _booking_snap(entry)
+    war_offen = entry.check_out is None
 
     # Update Felder
     alt_kommen = entry.check_in
@@ -2296,6 +2297,14 @@ def update_booking(booking_id: int, data: dict, db: Session = Depends(get_db), a
         details=f"Buchung geändert: {emp_name}, ID {booking_id}")
 
     db.commit()
+
+    # KM wie beim normalen Stempeln (Drazen 30.11.2026): Buchung verschoben oder offene Buchung geschlossen -> fehlende KM
+    # ergaenzen (Doppelschutz), abrechenbare Fahrt fuer alten und neuen Tag neu bestimmen
+    if entry.check_in and entry.check_out and (war_offen or (alt_kommen and alt_kommen.date() != entry.check_in.date())):
+        from app.services.km_buchen import km_fuer_buchung, weiteste_neu
+        if alt_kommen and alt_kommen.date() != entry.check_in.date():
+            weiteste_neu(db, entry.employee_id, alt_kommen.date())
+        km_fuer_buchung(db, booking_id)
     return {"status": "ok", "message": "Buchung aktualisiert"}
 
 @router.delete("/bookings/{booking_id}")
@@ -2488,7 +2497,13 @@ def create_manual_booking(data: dict, db: Session = Depends(get_db), admin = Dep
         details=f"Buchung erstellt: {emp_name}, {entry.check_in.strftime('%d.%m.%Y')}, {entry.billed_hours}h, {obj_name}")
     db.commit()
 
-    return {"status": "ok", "message": "Buchung erstellt", "id": entry.id, "vacation_rate_used": hourly_rate if (service_type == 'Urlaub' or data.get('object_id') == 999) else None}
+    # KM wie beim normalen Stempeln (Drazen 30.11.2026); "fahrt": false = ausdruecklich ohne KM. Doppelschutz in km_buchen.
+    km = None
+    if data.get('fahrt', True) is not False:
+        from app.services.km_buchen import km_fuer_buchung
+        km = km_fuer_buchung(db, entry.id)
+
+    return {"status": "ok", "message": "Buchung erstellt", "id": entry.id, "km": km, "vacation_rate_used": hourly_rate if (service_type == 'Urlaub' or data.get('object_id') == 999) else None}
 
 @router.post("/km/manual")
 def create_manual_km(data: dict, db: Session = Depends(get_db), admin = Depends(verify_admin_or_objektleiter)):

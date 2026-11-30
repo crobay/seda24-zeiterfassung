@@ -123,7 +123,7 @@ def approve_pending_booking_core(db, booking_id: int, data: dict, approver_user_
         """), update_params)
 
         time_entry_id = related_id
-        # KM NICHT verändern bei Korrekturen
+        # KM: vorhandene bleiben unveraendert, fehlende werden unten ergaenzt (km_buchen)
 
     elif related_id and getattr(pb, 'reason', None) == 'mehrzeit_dienstplan':
         # MEHRZEIT: genehmigte Stunden ADDIEREN statt ueberschreiben.
@@ -165,14 +165,7 @@ def approve_pending_booking_core(db, booking_id: int, data: dict, approver_user_
         """), {"co": check_out, "te_id": related_id})
         time_entry_id = related_id
 
-        # KM buchen für gehen_vergessen
-        try:
-            from app.api.v1.endpoints.time_entries import calculate_and_save_km
-            te_row = db.execute(text("SELECT check_in FROM time_entries WHERE id = :id"), {"id": related_id}).fetchone()
-            if te_row:
-                calculate_and_save_km(pb.employee_id, pb.object_id, te_row.check_in.date() if hasattr(te_row.check_in, 'date') else pb.date, related_id, db)
-        except Exception as e:
-            print(f"KM-Berechnung fehlgeschlagen: {e}")
+        # KM: unten zentral (km_buchen), wie bei allen Nachtraegen
     else:
         # Prüfe auf bestehende Buchungen am selben Tag
         force = data.get("force", False)
@@ -209,38 +202,8 @@ def approve_pending_booking_core(db, booking_id: int, data: dict, approver_user_
         })
         time_entry_id = te_result.fetchone().id
 
-        # KM buchen (nur bei neuen TimeEntries, nicht bei gehen_vergessen)
-        if pb.is_driver:
-            km_row = db.execute(text("""
-                SELECT distance_km, rate_per_km FROM km_distances
-                WHERE employee_id = :emp_id AND object_id = :obj_id
-            """), {"emp_id": pb.employee_id, "obj_id": pb.object_id}).fetchone()
-
-            auto_km = float(km_row.distance_km) if km_row and km_row.distance_km > 0 else 0
-            km_rate = float(km_row.rate_per_km or 0.30) if km_row else 0.30
-
-            if override_km is not None:
-                final_km = float(override_km)
-            else:
-                final_km = auto_km
-
-            if final_km > 0:
-                km_amount = round(final_km * km_rate, 2)
-                db.execute(text("""
-                    INSERT INTO km_daily_entries
-                    (employee_id, object_id, time_entry_id, date, distance_km, amount, is_billable, is_longest_trip)
-                    VALUES (:emp_id, :obj_id, :te_id, :dt, :dist, :amount, TRUE, FALSE)
-                    ON CONFLICT (employee_id, date, object_id)
-                    DO UPDATE SET time_entry_id = :te_id, distance_km = :dist, amount = :amount
-                """), {
-                    "emp_id": pb.employee_id,
-                    "obj_id": pb.object_id,
-                    "te_id": time_entry_id,
-                    "dt": pb.date,
-                    "dist": final_km,
-                    "amount": km_amount,
-                })
-                km_booked = final_km
+        # KM: unten zentral (km_buchen) - frueher nur bei pb.is_driver, Nachtrag-Antraege haben das nie gesetzt
+        # (Lara 16.11.2026 ohne KM, Drazen 30.11.2026)
 
     # Pending booking updaten
     db.execute(text("""
@@ -264,6 +227,14 @@ def approve_pending_booking_core(db, booking_id: int, data: dict, approver_user_
         details=f"Selbstbuchung genehmigt: ID {booking_id}, {approved_hours}h, {hourly_rate} EUR/h")
 
     db.commit()
+
+    # KM wie beim normalen Stempeln - bei jedem genehmigten Nachtrag/Korrektur/Mehrzeit; schon vorhandene KM bleiben (kein Doppel)
+    try:
+        from app.services.km_buchen import km_fuer_buchung
+        km_booked = km_fuer_buchung(db, time_entry_id, override_km)
+    except Exception as e:
+        db.rollback()
+        print(f"KM-Buchung (approve) fehlgeschlagen: {e}")
 
     # Telegram-Benachrichtigung an MA
     try:
