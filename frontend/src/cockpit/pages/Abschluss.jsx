@@ -26,8 +26,13 @@ async function laden(pfad, name) {
 
 export default function Abschluss() {
   const { toast } = useApp();
-  const [monat, setMonat] = useState(() => new URLSearchParams(window.location.search).get('monat') || vormonat());
-  const { data, loading, error, reload } = useApi(`/abschluss/${monat}`);
+  // Startmonat vom Server: der Monat, der gerade dran ist (Drazen 30.11.2026: "Jedes Mal kommt Oktober, dann erschrecke
+  // ich") - bis zum 20. der Vormonat, solange er offen ist, sonst der laufende; aeltere offene nur als Hinweis
+  const [monat, setMonat] = useState(() => new URLSearchParams(window.location.search).get('monat'));
+  const start = useApi('/abschluss/start');
+  useEffect(() => { if (!monat && (start.data || start.error)) setMonat(start.data?.monat || vormonat()); }, [start.data, start.error]); // eslint-disable-line
+  const aeltere = (start.data?.aeltere_offen || []).filter((x) => x.monat !== monat);
+  const { data, loading, error, reload } = useApi(monat ? `/abschluss/${monat}` : null);
   const [schritt, setSchritt] = useState(0);
   const [, setZipTick] = useState(0);
   const [pinDlg, setPinDlg] = useState(false);   // Super-PIN oben, immer erreichbar (Drazen 28.11.2026 08:43)
@@ -39,6 +44,7 @@ export default function Abschluss() {
   const erreichbar = (i) => i === 0 || (offen && i === 4) || (p?.alle_gruen && (i <= 1 || (['erzeugt', 'abgeschlossen'].includes(data?.status) && zipOk)));
   useEffect(() => { if (zu) setSchritt(4); }, [zu]);
   useEffect(() => { setSchritt(0); }, [monat]);
+  if (!monat) return <SkeletonRows n={8} />;
 
   return (
     <>
@@ -55,6 +61,10 @@ export default function Abschluss() {
         </div>
       </div>
 
+      {aeltere.length > 0 && <div className="ck-subtle" style={{ fontSize: 13, margin: '-6px 0 10px', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }} data-aeltere-offen>
+        <span>{t('ab.aeltere_offen')}</span>
+        {aeltere.map((x) => <button key={x.monat} type="button" className="ck-btn ck-btn-ghost ck-btn-sm" onClick={() => setMonat(x.monat)} data-aelter={x.monat}>{monatLabel(x.monat)}</button>)}
+      </div>}
       {pinDlg && <SuperPin sp={data?.superpin || {}} onClose={() => setPinDlg(false)} toast={toast} reload={reload} />}
       {/* echter Status je Absender (Drazen 28.11.2026 09:28) */}
       <div className="ck-callout ab-proto" role="note" data-versand-status><AlertTriangle size={18} style={{ flex: 'none' }} />

@@ -74,6 +74,28 @@ def monat_key(y, m):
     return f"{y}-{m:02d}"
 
 
+STARTMONAT_VORMONAT_BIS = 20   # bis zum 20. startet die Seite im Vormonat (falls nicht abgeschlossen)
+HINWEIS_MONATE = 3             # aeltere offene Monate als Hinweis: hoechstens so weit zurueck
+
+
+def startmonat(db, heute=None):
+    """Welcher Monat ist gerade dran (Drazen 30.11.2026: "Jedes Mal kommt Oktober, dann erschrecke ich")?
+    Vom 1. bis 20. der Vormonat, solange er nicht abgeschlossen ist, sonst (und ab dem 21. bzw. am letzten Tag) der
+    laufende Monat. Aeltere nicht abgeschlossene Monate (bis 3 zurueck) nur als Hinweis. Legt nichts an."""
+    from datetime import date
+    from app.services.export_termine import vormonat
+    heute = heute or date.today()
+    tabellen(db)
+    status = {r["monat"]: r["status"] for r in _q(db, "SELECT monat, status FROM monatsabschluss")}
+    akt, vm = monat_key(heute.year, heute.month), vormonat(heute)
+    start = vm if heute.day <= STARTMONAT_VORMONAT_BIS and status.get(vm) != "abgeschlossen" else akt
+    y, m = map(int, start.split("-"))
+    grenze = monat_key(y - (1 if m <= HINWEIS_MONATE else 0), (m - HINWEIS_MONATE - 1) % 12 + 1)
+    aeltere = [{"monat": k, "status": st} for k, st in sorted(status.items())
+               if grenze <= k < start and st != "abgeschlossen"]
+    return {"monat": start, "aeltere_offen": aeltere}
+
+
 def zustand(db, y, m):
     tabellen(db)
     k = monat_key(y, m)

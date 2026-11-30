@@ -190,7 +190,7 @@ export default {
     ok: 'eingerichtet', secret_fehlt: 'Geheimnis fehlt', unvollstaendig: 'unvollständig', secret_da: 'gespeichert – leer lassen = unverändert',
     saved: 'Microsoft-Zugang gespeichert', am: 'Zuletzt eingetragen: {am}.', absender: 'Absender', testmodus: 'Testmodus – alles an {an}', echt: 'ECHTER Versand',
     gruppe: 'Microsoft lässt die App nur aus den Postfächern der Gruppe mailversand-erlaubt@seda.de senden (Application Access Policy).' },
-  ab: { title: 'Monatsabschluss', subtitle: 'Prüfen · Lexware · Lohnabrechnungen · Versand – ein Ablauf statt PC-Skript', steps: 'Schritte',
+  ab: { title: 'Monatsabschluss', subtitle: 'Prüfen · Lexware · Lohnabrechnungen · Versand – ein Ablauf statt PC-Skript', steps: 'Schritte', aeltere_offen: 'Noch nicht abgeschlossen:',
     vs_echt: 'Echter Versand aktiv', vs_test: 'Testmodus – alles an {an}', vs_hint: 'Kopie jeder Mail in „Gesendete Elemente“ des Absenders, Antworten landen dort.',
     ma_filter: 'Mitarbeiter anzeigen', ma_f_offen: 'Nur offene', ma_f_alle: 'Alle', ma_info: 'Weitere Hinweise (grau, nur zur Info)', ma_entfernt: 'Haken entfernt: geändert ({w})',
     proto: 'Lohn-Mails gehen aus {von} (Kopie in „Gesendete Elemente“, Antworten der Mitarbeiter landen dort). Im Testmodus geht alles an die Test-Adresse statt an die Mitarbeiter.',

@@ -46,6 +46,14 @@ def _wer(db, user):
                               LEFT JOIN employees e ON e.user_id = u.id WHERE u.id = :i"""), {"i": user.id}).scalar()
 
 
+@router.get("/start")
+def start(db: Session = Depends(get_db), user=Depends(nur_admin)):
+    """Startansicht: Monat, der gerade dran ist, + aeltere offene Monate als Hinweis."""
+    r = ma.startmonat(db)
+    db.commit()
+    return r
+
+
 @router.get("/{monat}")
 def uebersicht(monat: str, db: Session = Depends(get_db), user=Depends(nur_admin)):
     y, m = _ym(monat)
