@@ -1,25 +1,30 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { API_URL } from '../config';
-import { Check, WifiOff, X, Delete, LogIn, LogOut, UserRound, Lock } from 'lucide-react';
+import { Check, Wifi, WifiOff, X, Delete, LogIn, LogOut, UserRound, Lock } from 'lucide-react';
 
 // Terminal-Modus (Drazen 24.11.2026): festes Tablet am Objekt (erst Lidl Neu Bie2). MA tippt Namen + 4-stellige PIN,
-// dann EIN grosser Knopf Kommen/Gehen. Nur online, Server-Uhrzeit zaehlt, keine Warteschlange.
+// dann EIN grosser Knopf Kommen/Gehen. Online zaehlt die Server-Uhrzeit. Ohne Netz (Drazen 30.11.2026 20:45: vor Ort kaum
+// Mobilfunk, alle haengen am Lidl-WLAN) wird der Stempel auf dem Tablet gespeichert (Tablet-Uhr + Versatz zur Server-Uhr,
+// PIN mit dem Server-Schluessel verschluesselt) und automatisch gesendet, sobald das Netz wieder da ist. Der Server prueft
+// die PIN dann und bucht jede Stempel-ID genau einmal.
 // Eigener Geraete-Token (localStorage 'terminal_token'), unabhaengig vom normalen Login.
 const KEY = 'terminal_token';
+const WS_KEY = 'terminal_warteschlange';   // gespeicherte Stempel (ohne Netz), bis der Server sie bestaetigt
+const CACHE_KEY = 'terminal_start';        // letzte Namensliste + Server-Schluessel + Uhr-Versatz (auch nach Neustart ohne Netz)
 const NAVY = '#163d5c';
 const GOLD = '#F9B233';
 const GRUEN = '#15803d';
 const ROT = '#b91c1c';
+const ORANGE = '#c2410c';
 const ZURUECK_MS = 5000;        // nach der Bestaetigung zurueck zum Start
 const LEERLAUF_MS = 30000;      // PIN-/Knopf-Bildschirm ohne Eingabe -> Start
 const PING_MS = 15000;          // Netz pruefen / Liste auffrischen
-const PORTAL_URL = 'http://neverssl.com/';   // unverschluesselte Seite: oeffnet die WLAN-Anmeldung (Captive Portal)
 
 class KeinNetz extends Error {}
 
 async function rufe(pfad, { methode = 'GET', body, token, bearer } = {}) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 8000);
+  const timer = setTimeout(() => ctl.abort(), 6000);
   let r;
   try {
     r = await fetch(`${API_URL}${pfad}`, {
@@ -41,6 +46,16 @@ async function rufe(pfad, { methode = 'GET', body, token, bearer } = {}) {
     throw e;
   }
   return daten;
+}
+
+const lies = (k, leer) => { try { return JSON.parse(localStorage.getItem(k)) ?? leer; } catch (e) { return leer; } };
+const neueId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 14)}`);
+const hm = (d) => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+async function pinVerschluesseln(schluessel, pin, id, e) {
+  const k = await crypto.subtle.importKey('spki', Uint8Array.from(atob(schluessel), (c) => c.charCodeAt(0)),
+    { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
+  const c = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, k, new TextEncoder().encode(JSON.stringify({ pin, id, e })));
+  return btoa(String.fromCharCode(...new Uint8Array(c)));
 }
 
 function useWakeLock() {
@@ -78,7 +93,7 @@ function Uhr({ versatz }) {
   );
 }
 
-function Kopf({ start, versatz, onLangDruck }) {
+function Kopf({ start, versatz, onLangDruck, online = true, wartend = 0 }) {
   const t = useRef(null);
   const drueck = () => { t.current = setTimeout(onLangDruck, 5000); };
   const los = () => clearTimeout(t.current);
@@ -90,21 +105,13 @@ function Kopf({ start, versatz, onLangDruck }) {
         <div style={{ fontSize: 28, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} data-term-objekt>{start?.objekt || 'Terminal'}</div>
         <div style={{ fontSize: 17, color: GOLD, fontWeight: 600 }}>Zeiterfassung</div>
       </div>
+      {wartend > 0 && <div data-term-warten={wartend} style={{ fontSize: 20, fontWeight: 700, background: ORANGE, borderRadius: 999, padding: '8px 18px', whiteSpace: 'nowrap' }}>
+        {wartend} {wartend === 1 ? 'Stempel wartet' : 'Stempel warten'}</div>}
+      {start && <div data-term-netz={online ? 'ok' : 'weg'} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 20, fontWeight: 700,
+        background: online ? GRUEN : ROT, borderRadius: 999, padding: '8px 18px', whiteSpace: 'nowrap' }}>
+        {online ? <Wifi size={24} /> : <WifiOff size={24} />}{online ? 'Netz ok' : 'Kein Netz'}</div>}
       <Uhr versatz={versatz} />
     </header>
-  );
-}
-
-function KeinWlan() {
-  return (
-    <div role="alert" data-term-offline style={{ position: 'fixed', inset: 0, background: ROT, color: 'white', zIndex: 50, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 28, padding: 40, textAlign: 'center' }}>
-      <WifiOff size={120} />
-      <div style={{ fontSize: 54, fontWeight: 800 }}>Kein WLAN – bitte mit Lidl-WLAN verbinden</div>
-      <div style={{ fontSize: 26, maxWidth: 900 }}>Ohne Verbindung kann nicht gestempelt werden. Bitte die Objektleitung informieren, wenn es nicht klappt.</div>
-      <button type="button" onClick={() => window.open(PORTAL_URL, '_blank')} data-term-portal
-        style={{ ...S.zweit, background: 'white', color: ROT, borderColor: 'white', fontSize: 30, minHeight: 86 }}>WLAN-Anmeldung öffnen</button>
-      <div style={{ fontSize: 20, opacity: 0.9 }}>Die Seite prüft die Verbindung automatisch alle 15 Sekunden.</div>
-    </div>
   );
 }
 
@@ -115,7 +122,7 @@ function Kachel({ k, onClick }) {
       <div style={{ fontSize: 30, fontWeight: 800, color: NAVY, lineHeight: 1.15 }}>{k.name}</div>
       <div style={{ fontSize: 20, color: '#475569', marginTop: 8, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
         {k.schicht && <span>{k.schicht}</span>}
-        {da && <span style={{ color: GRUEN, fontWeight: 700 }}>● da seit {k.da_seit}{k.da_objekt ? ` (${k.da_objekt})` : ''}</span>}
+        {da && <span style={{ color: k.wartet ? ORANGE : GRUEN, fontWeight: 700 }}>● da seit {k.da_seit}{k.da_objekt ? ` (${k.da_objekt})` : ''}{k.wartet ? ' (gespeichert)' : ''}</span>}
         {!da && k.fertig && <span style={{ fontWeight: 600 }}>✓ {k.fertig}</span>}
       </div>
     </button>
@@ -124,10 +131,17 @@ function Kachel({ k, onClick }) {
 
 // Nur wer heute laut Dienstplan hier eingeteilt ist (oder hier eingestempelt ist); keine Namenssuche.
 // Einspringer: Rosi oder Drazen tragen ihn im Dienstplan ein, dann erscheint er beim naechsten Abgleich (Drazen 30.11.2026 20:33).
-function StartSeite({ start, onWahl }) {
+function StartSeite({ start, onWahl, online, meldungen }) {
   const kacheln = start?.kacheln || [];
   return (
     <div style={S.inhalt} data-term-start>
+      {!online && <div role="status" data-term-offline style={{ background: ROT, color: 'white', borderRadius: 16, padding: '14px 20px', marginBottom: 18, fontSize: 24, fontWeight: 700, display: 'flex', gap: 14, alignItems: 'center' }}>
+        <WifiOff size={30} />Kein Netz – Stempeln geht trotzdem: wird auf dem Tablet gespeichert und gesendet, sobald Netz da ist.</div>}
+      {meldungen.map((m) => (
+        <div key={m.id} data-term-nachgereicht={m.ok ? 'ok' : 'abgelehnt'} style={{ background: m.ok ? GRUEN : ROT, color: 'white', borderRadius: 16, padding: '12px 20px', marginBottom: 12, fontSize: 22, fontWeight: 700 }}>
+          {m.ok ? `✓ ${m.name}: ${m.aktion === 'kommen' ? 'Kommen' : 'Gehen'} ${m.zeit} – am Server angekommen ${m.angekommen}`
+            : `✗ ${m.name}: ${m.aktion === 'kommen' ? 'Kommen' : 'Gehen'} ${m.zeit} NICHT gebucht (${m.grund}) – die Objektleitung ist informiert`}
+        </div>))}
       <div style={{ fontSize: 30, fontWeight: 700, marginBottom: 18, color: NAVY }}>{kacheln.length ? 'Bitte auf deinen Namen tippen' : 'Heute ist hier niemand eingeplant'}</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 18 }}>
         {kacheln.map((k) => <Kachel key={k.employee_id} k={k} onClick={onWahl} />)}
@@ -179,6 +193,7 @@ function KnopfSeite({ info, fehler, busy, onStempeln, onZurueck }) {
   return (
     <div style={{ ...S.inhalt, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 26, textAlign: 'center' }}>
       <div style={{ fontSize: 44, fontWeight: 800, color: NAVY }}>{info.name}</div>
+      {info.offline && <div style={{ fontSize: 24, fontWeight: 700, color: ORANGE, maxWidth: 900 }} data-term-knopf-offline>Kein Netz – dein Stempel wird auf dem Tablet gespeichert und gesendet, sobald Netz da ist.</div>}
       {info.pin_neu_ok && <div style={{ fontSize: 24, fontWeight: 700, color: GRUEN }} data-term-pin-neu-ok><Check size={26} style={{ verticalAlign: '-4px' }} /> Deine neue PIN ist gespeichert</div>}
       <div style={{ fontSize: 26, color: '#334155' }} data-term-status>
         {info.da_seit ? `Eingestempelt seit ${info.da_seit}${info.da_objekt ? ` (${info.da_objekt})` : ''}` : 'Nicht eingestempelt'}
@@ -203,13 +218,25 @@ function FertigSeite({ r, onWeiter }) {
     return () => { clearInterval(i); clearTimeout(t); };
   }, []); // eslint-disable-line
   const kommen = r.aktion === 'kommen';
+  if (r.gespeichert) {
+    return (
+      <div onClick={onWeiter} data-term-fertig={r.aktion} data-term-gespeichert
+        style={{ ...S.inhalt, background: ORANGE, color: 'white', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, textAlign: 'center' }}>
+        <WifiOff size={120} />
+        <div style={{ fontSize: 56, fontWeight: 800, maxWidth: 1100 }}>Gespeichert um {r.zeit} – wird gesendet, sobald Netz da ist</div>
+        <div style={{ fontSize: 40, fontWeight: 700 }}>{r.name} · {kommen ? 'Kommen' : 'Gehen'} {r.zeit} Uhr</div>
+        <div style={{ fontSize: 22, opacity: 0.9 }}>Du musst nichts weiter tun. Das Tablet sendet automatisch. · zurück in {Math.max(rest, 0)} s</div>
+      </div>
+    );
+  }
   return (
     <div onClick={onWeiter} data-term-fertig={r.aktion}
       style={{ ...S.inhalt, background: kommen ? GRUEN : NAVY, color: 'white', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, textAlign: 'center' }}>
       <div style={{ width: 170, height: 170, borderRadius: 85, background: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Check size={130} color={kommen ? GRUEN : NAVY} strokeWidth={3.5} /></div>
-      <div style={{ fontSize: 60, fontWeight: 800 }}>{kommen ? 'Kommen' : 'Gehen'} {r.zeit} Uhr</div>
+      <div style={{ fontSize: 60, fontWeight: 800 }} data-term-gebucht>Gebucht – am Server angekommen {r.angekommen || r.zeit}</div>
+      <div style={{ fontSize: 40, fontWeight: 700 }}>{kommen ? 'Kommen' : 'Gehen'} {r.zeit} Uhr</div>
       <div style={{ fontSize: 34 }}>{kommen ? `Hallo ${r.vorname}, gute Arbeit!` : `Danke ${r.vorname}, schönen Feierabend!`}</div>
-      <div style={{ fontSize: 22, opacity: 0.85 }}>Vom Server bestätigt · zurück in {Math.max(rest, 0)} s</div>
+      <div style={{ fontSize: 22, opacity: 0.85 }}>zurück in {Math.max(rest, 0)} s</div>
     </div>
   );
 }
@@ -279,7 +306,7 @@ function Abmelden({ onAbbruch, onFertig }) {
     try {
       const r = await rufe('/auth/login', { methode: 'POST', body: { email: f.email.trim(), password: f.passwort } });
       if (!['admin', 'objektleiter'].includes(String(r.role).toLowerCase())) throw new Error('Nur Admin oder Objektleitung');
-      localStorage.removeItem(KEY); onFertig();
+      localStorage.removeItem(KEY); localStorage.removeItem(CACHE_KEY); onFertig();
     } catch (x) { setFehler(x.status === 401 ? 'E-Mail oder Passwort falsch' : x.message); }
   };
   const feld = { ...S.eingabe, fontSize: 22, minHeight: 56, marginTop: 6 };
@@ -303,17 +330,21 @@ function Abmelden({ onAbbruch, onFertig }) {
 export default function Terminal() {
   const [token, setToken] = useState(() => localStorage.getItem(KEY));
   const [hinweis, setHinweis] = useState(null);
-  const [start, setStart] = useState(null);
+  const [start, setStart] = useState(() => lies(CACHE_KEY, null));
   const [online, setOnline] = useState(true);
-  const [versatz, setVersatz] = useState(0);
-  const [seite, setSeite] = useState('start');   // start | pin | knopf | fertig
+  const [versatz, setVersatz] = useState(() => lies(CACHE_KEY, {}).versatz || 0);
+  const [seite, setSeite] = useState('start');   // start | pin | pinneu1 | pinneu2 | knopf | fertig
   const [ma, setMa] = useState(null);
   const [info, setInfo] = useState(null);
   const [ergebnis, setErgebnis] = useState(null);
   const [fehler, setFehler] = useState(null);
   const [busy, setBusy] = useState(false);
   const [abmelden, setAbmelden] = useState(false);
+  const [ws, setWs] = useState(() => lies(WS_KEY, []));          // gespeicherte, noch nicht bestaetigte Stempel
+  const [meldungen, setMeldungen] = useState([]);                // nachgereicht: gruen angekommen / rot abgelehnt
   const leerlauf = useRef(null);
+  const pinRef = useRef(null);       // PIN nur bis zum Knopfdruck im Speicher (fuer einen evtl. gespeicherten Stempel)
+  const sendet = useRef(false);
   useWakeLock();
 
   useEffect(() => {  // Terminal-Manifest (Querformat, Vollbild) + Titel
@@ -321,20 +352,52 @@ export default function Terminal() {
     try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) { /* nur im Vollbild/App-Modus */ }
   }, []);
 
-  const zumStart = useCallback(() => { setSeite('start'); setMa(null); setInfo(null); setErgebnis(null); setFehler(null); setBusy(false); }, []);
+  const wsSetzen = useCallback((f) => {   // Warteschlange immer sofort auf das Tablet schreiben (uebersteht Neustart)
+    setWs((alt) => { const n = f(alt); localStorage.setItem(WS_KEY, JSON.stringify(n)); return n; });
+  }, []);
+
+  const zumStart = useCallback(() => { setSeite('start'); setMa(null); setInfo(null); setErgebnis(null); setFehler(null); setBusy(false); pinRef.current = null; }, []);
+
+  // Gespeicherte Stempel senden; der Server bucht jede id genau einmal (auch wenn eine Antwort verloren ging)
+  const senden = useCallback(async () => {
+    const liste = lies(WS_KEY, []);
+    if (!token || !liste.length || sendet.current) return;
+    sendet.current = true;
+    try {
+      const r = await rufe('/terminal/nachreichen', { methode: 'POST', token, body: { stempel: liste.map(({ name, ...x }) => x) } });
+      const fertig = {};
+      (r.ergebnisse || []).forEach((x) => { if (x.status === 'gebucht' || x.status === 'abgelehnt') fertig[x.id] = x; });
+      const neu = liste.filter((x) => fertig[x.id]).map((x) => ({ id: x.id, name: x.name, aktion: x.aktion, ok: fertig[x.id].status === 'gebucht',
+        zeit: fertig[x.id].zeit, angekommen: fertig[x.id].angekommen, grund: fertig[x.id].grund }));
+      wsSetzen((alt) => alt.filter((x) => !fertig[x.id]));
+      if (neu.length) {
+        setMeldungen((m) => [...neu, ...m].slice(0, 6));
+        setTimeout(() => setMeldungen((m) => m.filter((x) => !neu.some((n) => n.id === x.id))), 120000);
+      }
+    } catch (e) {
+      if (e instanceof KeinNetz) setOnline(false);
+    } finally {
+      sendet.current = false;
+    }
+  }, [token, wsSetzen]);
 
   const laden = useCallback(async () => {
     if (!token) return;
     try {
+      const liste = lies(WS_KEY, []);
+      const q = liste.length ? `?wartend=${liste.length}&aeltester=${encodeURIComponent(liste.map((x) => x.gespeichert).sort()[0])}` : '';
       const t0 = Date.now();
-      const r = await rufe('/terminal/start', { token });
-      setVersatz(new Date(r.jetzt).getTime() - Math.round((t0 + Date.now()) / 2));
+      const r = await rufe(`/terminal/start${q}`, { token });
+      const v = new Date(r.jetzt).getTime() - Math.round((t0 + Date.now()) / 2);
+      setVersatz(v);
       setStart(r); setOnline(true);
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ ...r, versatz: v }));
+      if (liste.length) senden();
     } catch (e) {
       if (e instanceof KeinNetz) setOnline(false);
-      else if (e.status === 401) { localStorage.removeItem(KEY); setToken(null); setHinweis('Dieses Terminal wurde im Cockpit abgemeldet – bitte neu einrichten.'); }
+      else if (e.status === 401) { localStorage.removeItem(KEY); localStorage.removeItem(CACHE_KEY); setToken(null); setHinweis('Dieses Terminal wurde im Cockpit abgemeldet – bitte neu einrichten.'); }
     }
-  }, [token]);
+  }, [token, senden]);
 
   useEffect(() => {
     laden();
@@ -346,7 +409,7 @@ export default function Terminal() {
     return () => { clearInterval(i); window.removeEventListener('online', an); window.removeEventListener('offline', aus); };
   }, [laden]);
 
-  // Leerlauf: PIN-/Knopf-/Suche-Bildschirm nach 30 Sek ohne Eingabe zurueck
+  // Leerlauf: PIN-/Knopf-Bildschirm nach 30 Sek ohne Eingabe zurueck
   useEffect(() => {
     clearTimeout(leerlauf.current);
     if (seite === 'start' || seite === 'fertig') return undefined;
@@ -357,8 +420,24 @@ export default function Terminal() {
     return () => { clearTimeout(leerlauf.current); window.removeEventListener('pointerdown', neu); window.removeEventListener('keydown', neu); };
   }, [seite, zumStart]);
 
+  // Kacheln mit den noch wartenden Stempeln dieses Tablets (sonst stuende nach Kommen ohne Netz kein "da seit")
+  const kacheln = (start?.kacheln || []).map((k) => {
+    const l = ws.filter((x) => x.employee_id === k.employee_id).slice(-1)[0];
+    if (!l) return k;
+    const z = hm(new Date(l.zeit));
+    return l.aktion === 'kommen' ? { ...k, da_seit: z, da_objekt: null, wartet: true } : { ...k, da_seit: null, fertig: `bis ${z} (gespeichert)` };
+  });
+
+  const ohneNetz = (k, pin) => {   // PIN kann ohne Netz nicht geprueft werden -> der Server prueft sie beim Senden
+    if (!start?.offline_schluessel) { setFehler('Kein Netz – dieses Tablet war noch nie verbunden. Bitte in der App stempeln.'); return; }
+    pinRef.current = pin;
+    setInfo({ offline: true, name: k.name, vorname: k.vorname, aktion: k.da_seit ? 'gehen' : 'kommen', da_seit: k.da_seit,
+      da_objekt: k.da_objekt, auto: k.auto });
+    setSeite('knopf');
+  };
+
   const netzFehler = (e) => {
-    if (e instanceof KeinNetz) { setOnline(false); setFehler('Kein WLAN – NICHT gestempelt.'); return true; }
+    if (e instanceof KeinNetz) { setOnline(false); return true; }
     return false;
   };
 
@@ -366,10 +445,12 @@ export default function Terminal() {
 
   const pinPruefen = async (pin) => {
     setBusy(true); setFehler(null);
+    if (!online) { ohneNetz(ma, pin); setBusy(false); return; }
     try {
       const r = await rufe('/terminal/pin', { methode: 'POST', token, body: { employee_id: ma.employee_id, pin } });
+      pinRef.current = pin;
       setInfo(r); setSeite(r.pin_wechsel ? 'pinneu1' : 'knopf');
-    } catch (e) { if (!netzFehler(e)) setFehler(e.message); }
+    } catch (e) { if (netzFehler(e)) ohneNetz(ma, pin); else setFehler(e.message); }
     setBusy(false);
   };
 
@@ -385,20 +466,38 @@ export default function Terminal() {
       const r = await rufe('/terminal/pin-neu', { methode: 'POST', token, body: { wechsel_schein: info.wechsel_schein, pin: info.neu1, pin2: pin } });
       setInfo({ ...r, pin_neu_ok: true }); setSeite('knopf');
     } catch (e) {
-      if (!netzFehler(e)) { setFehler(e.message); if (e.status === 401) setTimeout(zumStart, 3000); else setSeite('pinneu1'); }
+      if (netzFehler(e)) ohneNetz(ma, pinRef.current);   // neue PIN nicht gespeichert -> mit der Start-PIN speichern
+      else { setFehler(e.message); if (e.status === 401) setTimeout(zumStart, 3000); else setSeite('pinneu1'); }
     }
     setBusy(false);
   };
 
+  const speichern = async (id, aktion) => {
+    const jetzt = new Date(Date.now() + versatz);
+    const pin = await pinVerschluesseln(start.offline_schluessel, pinRef.current, id, ma.employee_id);
+    const x = { id, employee_id: ma.employee_id, name: ma.name, aktion, zeit: jetzt.toISOString(), gespeichert: jetzt.toISOString(), pin };
+    wsSetzen((alt) => (alt.some((a) => a.id === id) ? alt : [...alt, x]));
+    pinRef.current = null;
+    setErgebnis({ gespeichert: true, aktion, zeit: hm(jetzt), name: ma.name, vorname: ma.vorname }); setSeite('fertig');
+  };
+
   const stempeln = async (aktion) => {
     setBusy(true); setFehler(null);
+    const id = neueId();
     try {
-      const r = await rufe('/terminal/stempeln', { methode: 'POST', token, body: { schein: info.schein, aktion } });
-      setErgebnis(r); setSeite('fertig'); laden();
-    } catch (e) {
-      if (!netzFehler(e)) {
-        if (e.status === 401) { setFehler(e.message); setTimeout(zumStart, 3000); } else setFehler(e.message);
+      if (info.offline) await speichern(id, aktion);
+      else {
+        try {
+          const r = await rufe('/terminal/stempeln', { methode: 'POST', token, body: { schein: info.schein, aktion, id } });
+          pinRef.current = null;
+          setErgebnis({ ...r, name: r.name || info.name, vorname: r.vorname || info.vorname }); setSeite('fertig'); laden();
+        } catch (e) {
+          if (netzFehler(e)) await speichern(id, aktion);   // kam die Anfrage doch an, bucht der Server die id nicht doppelt
+          else if (e.status === 401) { setFehler(e.message); setTimeout(zumStart, 3000); } else setFehler(e.message);
+        }
       }
+    } catch (e) {
+      setFehler('Speichern auf dem Tablet fehlgeschlagen – bitte in der App stempeln.');
     }
     setBusy(false);
   };
@@ -414,8 +513,8 @@ export default function Terminal() {
 
   return (
     <div style={S.seite} data-terminal>
-      <Kopf start={start} versatz={versatz} onLangDruck={() => setAbmelden(true)} />
-      {seite === 'start' && <StartSeite start={start} onWahl={wahl} />}
+      <Kopf start={start} versatz={versatz} online={online} wartend={ws.length} onLangDruck={() => setAbmelden(true)} />
+      {seite === 'start' && <StartSeite start={start && { ...start, kacheln }} onWahl={wahl} online={online} meldungen={meldungen} />}
       {seite === 'pin' && ma && <PinSeite ma={ma} fehler={fehler} busy={busy} onPin={pinPruefen} onZurueck={zumStart} />}
       {seite === 'pinneu1' && ma && <PinSeite key="neu1" ma={ma} fehler={fehler} busy={busy} onPin={neuErste} onZurueck={zumStart} titel="Neue eigene PIN"
         hinweis="Das war deine Start-PIN. Lege jetzt deine eigene 4-stellige PIN fest (nicht 1234, 0000 oder gleiche Ziffern)." />}
@@ -423,7 +522,6 @@ export default function Terminal() {
         hinweis="Bitte die neue PIN noch einmal eingeben." />}
       {seite === 'knopf' && info && <KnopfSeite info={info} fehler={fehler} busy={busy} onStempeln={stempeln} onZurueck={zumStart} />}
       {seite === 'fertig' && ergebnis && <FertigSeite r={ergebnis} onWeiter={zumStart} />}
-      {!online && <KeinWlan />}
       {abmelden && <Abmelden onAbbruch={() => setAbmelden(false)} onFertig={() => { setAbmelden(false); setToken(null); setStart(null); }} />}
     </div>
   );

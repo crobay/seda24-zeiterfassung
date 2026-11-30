@@ -6,7 +6,16 @@
 - Nur wer **heute laut Dienstplan an Lidl Bie2** eingeteilt ist. Zusätzlich bleibt sichtbar, wer dort gerade eingestempelt ist, damit er ausstempeln kann.
 - Es gibt keine Namenssuche und keine Namen von anderen Objekten.
 - **Einspringer:** Rosi oder Drazen trägt ihn im Cockpit in den Dienstplan ein. Spätestens nach 15 Sekunden erscheint sein Name auf dem Tablet, ohne Neustart.
-- Gestempelt wird mit der Uhrzeit des Servers. Ohne Netz wird nichts gebucht, dann zeigt das Tablet einen roten Hinweis.
+- Mit Netz zählt die Uhrzeit des Servers. Danach zeigt das Tablet grün: „Gebucht – am Server angekommen HH:MM“.
+- **Ohne Netz** speichert das Tablet den Stempel und zeigt orange: „Gespeichert um HH:MM – wird gesendet, sobald Netz da ist“.
+  - Kommt das Netz zurück, sendet das Tablet von selbst. Dann steht grün „am Server angekommen HH:MM“.
+  - Die PIN prüft der Server beim Senden. Ist sie falsch, wird nichts gebucht, und du bekommst eine Telegram-Nachricht.
+- Oben steht immer die Netzanzeige (grün „Netz ok“ / rot „Kein Netz“), dazu orange, wie viele Stempel noch warten.
+- **Telegram an dich**, wenn:
+  - das Tablet während einer geplanten Schicht länger als 10 Min. offline ist (danach kommt eine Entwarnung),
+  - gespeicherte Stempel länger als 10 Min. nicht ankommen,
+  - ein gespeicherter Stempel abgelehnt wird.
+- Geht gar nichts: Der Mitarbeiter trägt seine Zeit in der eigenen App über „Zeit nachtragen“ nach, nicht per WhatsApp. Stempeln in der eigenen App bleibt immer erlaubt.
 
 **Empfehlung: Fully Kiosk Browser PLUS.** Die App gibt es im Play Store. Die Lizenz kostet einmalig 8,90 € je Gerät zzgl. MwSt. Die App ist seit Jahren für Kiosk-Tablets verbreitet. Sie startet nach dem Einschalten von selbst, lässt den Bildschirm an und sperrt alles außer der Stempelseite (raus kommt man nur mit einer Geheim-PIN).
 
@@ -49,7 +58,7 @@ Einen Aktivierungscode oder Link gibt es nicht. Das Tablet meldet sich **einmal 
 4. Es erscheint der Startbildschirm mit „Lidl Bie2“, der Uhrzeit und den heute eingeplanten Namen.
 5. Kontrolle am PC: **Cockpit › Terminal**. Dort steht das Gerät mit „zuletzt gesehen“. Dort kannst du es auch **widerrufen** (bei Verlust oder Diebstahl). Danach zeigt das Tablet wieder „Terminal einrichten“.
 
-> Wichtig: In Fully **nicht** „Clear Cache/Cookies on Reload“ oder „Clear Web Storage“ einschalten. Sonst vergisst das Tablet den Geräte-Schlüssel und muss neu angemeldet werden.
+> Wichtig: In Fully **nicht** „Clear Cache/Cookies on Reload“ oder „Clear Web Storage“ einschalten. Auch nie in den Android-Einstellungen „Daten löschen“ für Fully tippen. Sonst vergisst das Tablet den Geräte-Schlüssel und noch nicht gesendete Stempel.
 
 ## 4. Fully: Kiosk, Bildschirm an, Autostart
 
@@ -79,8 +88,8 @@ Beim Einschalten des Kiosk-Modus fragt Android, welche App der **Startbildschirm
 
 ## 5. WLAN Lidl
 
-- Ideal ist ein **WLAN mit Passwort (WPA2/WPA3) ohne Anmeldeseite**. Bitte bei Lidl fragen, ob es ein Geräte- oder Mitarbeiter-WLAN gibt.
-- Ein Gäste-WLAN mit Anmeldeseite (Captive Portal) wirft das Tablet oft täglich raus. Das Tablet zeigt dann „Kein WLAN – bitte mit Lidl-WLAN verbinden“ und den Knopf „WLAN-Anmeldung“. Dann müsste jemand vor Ort neu anmelden. Davon raten wir ab.
+- Laut Drazens Test ist das Lidl-Gäste-WLAN **offen, ohne Passwort und ohne Anmeldeseite**. Das reicht.
+- Fällt das WLAN aus, speichert das Tablet die Stempel und sendet sie später (siehe oben).
 - Einstellungen › WLAN › Netz › Zahnrad:
   - „Automatisch verbinden“ an.
   - Datenschutz: **„Geräte-MAC verwenden“**, falls Lidl das Gerät freischalten muss.

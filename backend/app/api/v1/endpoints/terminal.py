@@ -3,6 +3,8 @@
 /api/v1/terminal/...            Tablet: Kopfzeile X-Terminal-Token (Registrierung: Admin/OL-Login)
 /api/v1/cockpit/terminal/...    Cockpit: Terminals ansehen/widerrufen, PINs je MA setzen
 """
+import logging
+import re
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -18,6 +20,7 @@ from app.models.models import User
 from app.services import terminal as tm
 from app.services.bie2_logger import log_bie2
 
+logger = logging.getLogger(__name__)
 router = APIRouter()           # Tablet
 cockpit_router = APIRouter()   # Cockpit
 
@@ -63,8 +66,11 @@ def registrieren(data: dict, db: Session = Depends(get_db), user=Depends(verify_
 
 
 @router.get("/start")
-def start(g=Depends(_geraet), db: Session = Depends(get_db)):
-    return tm.start(db, g)
+def start(wartend: int = 0, aeltester: str = None, g=Depends(_geraet), db: Session = Depends(get_db)):
+    """Startbildschirm alle 15 Sek; das Tablet meldet dabei, wie viele gespeicherte Stempel noch warten."""
+    if wartend or g.get("warte_anzahl"):
+        tm.warte_melden(db, g, wartend, aeltester)
+    return {**tm.start(db, g), "offline_schluessel": tm.offline_schluessel()}
 
 
 @router.post("/pin")
@@ -109,46 +115,142 @@ def _pin_antwort(db, g, ma, eid):
             "auto": tm.ist_auto(db, eid, g["object_id"])}
 
 
-@router.post("/stempeln")
-async def stempeln(data: dict, request: Request, g=Depends(_geraet), db: Session = Depends(get_db)):
-    """Kommen/Gehen mit Server-Uhrzeit ueber die normale Stempel-Logik; Buchung bekommt quelle='terminal'."""
-    eid = tm.schein_pruefen(data.get("schein"), g["id"])
-    if not eid:
-        raise HTTPException(401, "Zeit abgelaufen – bitte Namen und PIN noch einmal")
-    ma = _ma(db, g, eid)
+async def _buchen(db, request, g, ma, eid, aktion, stempel_id=None, zeit=None, gespeichert=None):
+    """Kommen/Gehen ueber die normale Stempel-Logik, quelle='terminal'. zeit=None: Server-Uhrzeit (online), sonst die
+    Zeit des gespeicherten Stempels (offline, Doppelschutz zusaetzlich ueber client_id). HTTPException = nicht gebucht."""
     user = db.query(User).filter(User.id == ma["user_id"]).first()
     if not user:
         raise HTTPException(404, "Mitarbeiter nicht gefunden")
-    aktion = data.get("aktion")
     st = tm.status(db, eid)
+    if aktion not in ("kommen", "gehen"):
+        raise HTTPException(400, "Kommen oder Gehen?")
     if aktion == "kommen" and st and st["object_id"] == g["object_id"]:
         raise HTTPException(409, f"Du bist hier schon eingestempelt seit {st['check_in']:%H:%M}")
     if aktion == "gehen" and not st:
         raise HTTPException(409, "Du bist nicht eingestempelt")
-    if aktion not in ("kommen", "gehen"):
-        raise HTTPException(400, "Kommen oder Gehen?")
     if aktion == "kommen" and tm.ist_auto(db, eid, g["object_id"]):
         raise HTTPException(409, "Du wirst hier automatisch gebucht – Stempeln ist nicht nötig")
 
     ip = get_client_ip(request)
     name = f"{ma['first_name']} {ma['last_name']}"
-    # Kein client_timestamp / client_id: Server-Uhrzeit zaehlt, nichts wird nachgereicht
+    extra = {"client_id": stempel_id, "client_timestamp": zeit.isoformat()} if zeit else {}
     if aktion == "kommen":
-        e = await check_in({"object_id": g["object_id"]}, db, user, client_ip=ip)
-        entry_id, zeit = e.id, e.check_in
+        e = await check_in({"object_id": g["object_id"], **extra}, db, user, client_ip=ip)
+        e = e if isinstance(e, dict) else {"id": e.id, "check_in": e.check_in}
+        entry_id, gebucht = e.get("id"), e.get("check_in")
     else:
-        r = check_out(request, {}, user, db)
-        r = jsonable_encoder(r)
-        entry_id, zeit = r["id"], datetime.fromisoformat(r["check_out"])
+        e = jsonable_encoder(check_out(request, extra, user, db))
+        entry_id, gebucht = e.get("id"), e.get("check_out")
+    if not entry_id:   # Offline-Stempel ueberschneidet sich mit einer Buchung (stempel_doppelt): nicht uebernommen
+        raise HTTPException(409, e.get("meldung") or "nicht übernommen")
+    gebucht = gebucht if isinstance(gebucht, datetime) else datetime.fromisoformat(str(gebucht))
+    jetzt = datetime.now()
     db.execute(text("UPDATE time_entries SET quelle = 'terminal' WHERE id = :i"), {"i": entry_id})
+    if stempel_id:
+        tm.stempel_merken(db, stempel_id, g, eid, aktion, zeit or gebucht, gespeichert, "gebucht", entry_id)
     from app.services.booking_service import log_audit
+    wie = f" – ohne Netz gespeichert, am Server angekommen {jetzt:%d.%m. %H:%M}" if zeit else ""
     log_audit(db, user.id, eid, f"terminal_{aktion}", entity_type="time_entry", entity_id=entry_id,
-              details=f"{'Kommen' if aktion == 'kommen' else 'Gehen'} {zeit:%d.%m. %H:%M} am Terminal '{g['name']}' "
-                      f"({g['objekt']}, IP {ip})")
+              details=f"{'Kommen' if aktion == 'kommen' else 'Gehen'} {gebucht:%d.%m. %H:%M} am Terminal '{g['name']}' "
+                      f"({g['objekt']}, IP {ip}){wie}")
     db.commit()
-    log_bie2("TERMINAL", name, g["objekt"], f"{aktion.upper()} {zeit:%H:%M:%S} Eintrag={entry_id} Terminal={g['id']}")
-    return {"ok": True, "aktion": aktion, "zeit": zeit.strftime("%H:%M"), "name": name, "vorname": ma["first_name"],
-            "entry_id": entry_id, "objekt": g["objekt"]}
+    log_bie2("TERMINAL", name, g["objekt"], f"{aktion.upper()} {gebucht:%H:%M:%S} Eintrag={entry_id} Terminal={g['id']}"
+                                            f"{' OFFLINE' if zeit else ''}")
+    return {"ok": True, "aktion": aktion, "zeit": gebucht.strftime("%H:%M"), "angekommen": jetzt.strftime("%H:%M"),
+            "name": name, "vorname": ma["first_name"], "entry_id": entry_id, "objekt": g["objekt"]}
+
+
+def _id(s):
+    s = str(s or "")
+    return s if re.fullmatch(r"[A-Za-z0-9-]{8,36}", s) else None   # = client_id der Buchung (36 Zeichen)
+
+
+@router.post("/stempeln")
+async def stempeln(data: dict, request: Request, g=Depends(_geraet), db: Session = Depends(get_db)):
+    """Online: Server-Uhrzeit. Mit id (vom Tablet): kam die Antwort nicht an und das Tablet reicht denselben Stempel
+    spaeter nach, wird er nicht doppelt gebucht."""
+    sid = _id(data.get("id"))
+    alt = tm.stempel_gemerkt(db, sid) if sid else None
+    if alt and alt["status"] == "gebucht":
+        return {"ok": True, "aktion": alt["aktion"], "zeit": f"{alt['geraet_zeit']:%H:%M}", "angekommen": f"{alt['eingang']:%H:%M}",
+                "entry_id": alt["time_entry_id"], "objekt": g["objekt"], "schon": True}
+    eid = tm.schein_pruefen(data.get("schein"), g["id"])
+    if not eid:
+        raise HTTPException(401, "Zeit abgelaufen – bitte Namen und PIN noch einmal")
+    return await _buchen(db, request, g, _ma(db, g, eid), eid, data.get("aktion"), stempel_id=sid)
+
+
+def _melden_abgelehnt(g, name, aktion, zeit, grund):
+    from app.services.telegram_bot import notify_admin
+    try:
+        notify_admin(f"⚠️ Terminal „{g['name']}“ ({g['objekt']}): ohne Netz gespeicherter Stempel NICHT gebucht – {name}, "
+                     f"{'Kommen' if aktion == 'kommen' else 'Gehen'} {zeit:%d.%m. %H:%M}: {grund}. Bitte prüfen und ggf. "
+                     f"im Cockpit nachtragen.", category="sonstiges")
+    except Exception as x:
+        logger.error(f"Telegram Terminal-Ablehnung: {x}")
+
+
+@router.post("/nachreichen")
+async def nachreichen(data: dict, request: Request, g=Depends(_geraet), db: Session = Depends(get_db)):
+    """Ohne Netz gespeicherte Stempel (Drazen 30.11.2026 20:45). Je Stempel: gebucht (Zeit = Tablet-Zeit) | abgelehnt
+    (Grund, Telegram an Admin) | spaeter (Server-Fehler, Tablet versucht es wieder). Jede id wird genau einmal gebucht."""
+    aus = []
+    liste = [s for s in (data.get("stempel") or []) if isinstance(s, dict)][:100]
+    for s in sorted(liste, key=lambda x: str(x.get("zeit"))):
+        sid = _id(s.get("id"))
+        if not sid:
+            continue
+        alt = tm.stempel_gemerkt(db, sid)
+        if alt:
+            aus.append({"id": sid, "status": alt["status"], "zeit": f"{alt['geraet_zeit']:%H:%M}",
+                        "angekommen": f"{alt['eingang']:%H:%M}", "grund": alt["grund"]})
+            continue
+        aktion, eid = s.get("aktion"), int(s.get("employee_id") or 0)
+        try:
+            zeit = tm.geraet_zeit(s.get("zeit"))
+            gespeichert = tm.geraet_zeit(s.get("gespeichert") or s.get("zeit"))
+        except (TypeError, ValueError):
+            continue
+        ma = tm.mitarbeiter(db, g, eid)
+        name = f"{ma['first_name']} {ma['last_name']}" if ma else f"MA {eid}"
+        try:
+            jetzt = datetime.now()
+            if aktion not in ("kommen", "gehen") or not ma:
+                raise HTTPException(404, "Mitarbeiter nicht gefunden")
+            if zeit > jetzt + tm.ZUKUNFT_MAX:
+                raise HTTPException(400, "Uhrzeit des Tablets liegt in der Zukunft")
+            if zeit < jetzt - tm.NACHREICHEN_MAX:
+                raise HTTPException(400, "älter als 48 Std.")
+            pin = tm.offline_pin(s.get("pin"), sid, eid)
+            if not pin:
+                raise HTTPException(400, "PIN nicht lesbar")
+            try:
+                if not tm.pin_pruefen(db, g, eid, pin):
+                    raise HTTPException(403, "PIN falsch")
+            except (ValueError, LookupError) as x:
+                raise HTTPException(403, str(x).strip("'\""))
+            if not tm.hier_erlaubt(db, g, eid, zeit.date()):
+                raise HTTPException(403, "an dem Tag hier nicht im Dienstplan")
+            r = await _buchen(db, request, g, ma, eid, aktion, stempel_id=sid, zeit=zeit, gespeichert=gespeichert)
+            aus.append({"id": sid, "status": "gebucht", "zeit": r["zeit"], "angekommen": r["angekommen"], "name": name,
+                        "aktion": aktion})
+        except HTTPException as x:
+            db.rollback()
+            if x.status_code >= 500:   # Server-Fehler: nicht ablehnen, das Tablet versucht es wieder
+                logger.error(f"Terminal nachreichen {sid}: {x.detail}")
+                aus.append({"id": sid, "status": "spaeter"})
+                continue
+            grund = str(x.detail)
+            tm.stempel_merken(db, sid, g, eid, aktion if aktion in ("kommen", "gehen") else "?", zeit, gespeichert,
+                              "abgelehnt", grund=grund)
+            db.commit()
+            _melden_abgelehnt(g, name, aktion, zeit, grund)
+            aus.append({"id": sid, "status": "abgelehnt", "zeit": f"{zeit:%H:%M}", "grund": grund, "name": name, "aktion": aktion})
+        except Exception as x:
+            db.rollback()
+            logger.error(f"Terminal nachreichen {sid}: {x}")
+            aus.append({"id": sid, "status": "spaeter"})
+    return {"ergebnisse": aus}
 
 
 # ------------------------------------------------------------------ Cockpit

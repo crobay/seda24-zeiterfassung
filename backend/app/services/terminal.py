@@ -6,7 +6,9 @@
   (App › Mehr › Meine Stempeluhr-PIN); bis dahin gilt eine Start-PIN, beim ersten Stempeln damit ist eine eigene Pflicht.
   Im Cockpit nur Status + "PIN zuruecksetzen" (neue Start-PIN), nie die PIN selbst (Drazen 30.11.2026 16:13).
   und bekommt einen kurzen Stempel-Schein (90 Sek), mit dem genau ein Kommen/Gehen gebucht wird.
-- Gestempelt wird nur online mit Server-Uhrzeit (kein client_timestamp, keine Warteschlange).
+- Online zaehlt die Server-Uhrzeit. Ohne Netz speichert das Tablet den Stempel (Uhrzeit = Tablet-Uhr, korrigiert um den
+  zuletzt gemessenen Versatz zur Server-Uhr, PIN mit dem Server-Schluessel verschluesselt) und reicht ihn nach, sobald
+  das Netz wieder da ist (Drazen 30.11.2026 20:45). Jede Stempel-ID wird genau einmal gebucht (terminal_stempel).
   Die Buchung laeuft ueber dieselbe Logik wie die App (time_entries.check_in/check_out) und bekommt quelle='terminal'.
 """
 import hashlib
@@ -358,7 +360,7 @@ def _kachel(db, r, object_id):
 NICHT_EINGEPLANT = "Du bist heute hier nicht im Dienstplan – bitte Rosi oder Drazen anrufen, sie tragen dich ein"
 
 
-def hier_erlaubt(db, g, employee_id):
+def hier_erlaubt(db, g, employee_id, tag=None):
     """Nur wer heute laut Dienstplan an diesem Objekt eingeteilt ist oder hier gerade eingestempelt ist (zum Gehen).
     Einspringer: im Dienstplan eintragen, dann erscheint der Name sofort (Drazen 30.11.2026 20:33). Keine Namenssuche."""
     return bool(_q(db, """
@@ -366,7 +368,7 @@ def hier_erlaubt(db, g, employee_id):
                                   AND s.status IN ('normal', 'vertretung'))
                     OR EXISTS (SELECT 1 FROM time_entries t WHERE t.employee_id = :e AND t.object_id = :o
                                   AND t.check_out IS NULL AND t.check_in > now() - interval '16 hours')""",
-                   e=employee_id, o=g["object_id"], d=datetime.now().date()))
+                   e=employee_id, o=g["object_id"], d=tag or datetime.now().date()))
 
 
 def ist_auto(db, employee_id, object_id):
@@ -381,3 +383,156 @@ def mitarbeiter(db, g, employee_id):
                    WHERE e.id = :e AND coalesce(e.is_active, true) AND (NOT coalesce(e.is_test, false) OR :t)""",
            e=employee_id, t=g["test_objekt"])
     return r[0] if r else None
+
+
+# ------------------------------------------------------------------ Offline-Meldung
+
+OFFLINE_MIN = 10
+OFFLINE_KEY = "terminal_offline"
+
+
+def _offline_gemeldet(db):
+    import json
+    r = db.execute(text("SELECT value FROM app_settings WHERE key = :k"), {"k": OFFLINE_KEY}).scalar()
+    try:
+        return json.loads(r) if r else {}
+    except ValueError:
+        return {}
+
+
+def offline_pruefen(db, jetzt=None, melden=None):
+    """Alle 2 Min (Scheduler), Telegram an Admin, einmal je Ausfall (Drazen 30.11.2026 20:42/20:45):
+    - Terminal seit ueber 10 Min ohne Meldung, waehrend am Objekt laut Dienstplan eine Schicht laeuft (15 Min vor Beginn
+      bis 30 Min nach Ende); wieder online -> Entwarnung. Das Tablet meldet sich alle 15 Sek.
+    - Tablet meldet gespeicherte Stempel, die seit ueber 10 Min nicht am Server angekommen sind.
+    Test-Objekte nie. Rueckgabe: gesendete Texte."""
+    import json
+    jetzt = jetzt or datetime.now()
+    if melden is None:
+        from app.services.telegram_bot import notify_admin
+        melden = lambda t: notify_admin(t, category="sonstiges")
+    gemeldet = _offline_gemeldet(db)
+    rows = _q(db, """
+        SELECT g.id, g.name, o.name AS objekt, g.zuletzt_gesehen, g.warte_anzahl, g.warte_aeltester,
+               g.warte_anzahl > 0 AND g.warte_aeltester < CAST(:j AS timestamp) - make_interval(mins => :m) AS warte_alt,
+               g.zuletzt_gesehen < CAST(:j AS timestamp) - make_interval(mins => :m) AS offline,
+               (SELECT string_agg(DISTINCT e.first_name, ', ') FROM schedules s JOIN employees e ON e.id = s.employee_id
+                 WHERE s.object_id = g.object_id AND s.date = CAST(:j AS date) AND s.status IN ('normal', 'vertretung')
+                   AND CAST(:j AS time) BETWEEN s.start_time - interval '15 minutes' AND s.end_time + interval '30 minutes') AS schicht
+          FROM terminal_geraete g JOIN objects o ON o.id = g.object_id
+         WHERE g.widerrufen_am IS NULL AND g.zuletzt_gesehen IS NOT NULL AND NOT coalesce(o.is_test, false)""",
+              j=jetzt, m=OFFLINE_MIN)
+    texte, neu = [], {}
+    for r in rows:
+        k = str(r["id"])
+        if r["offline"] and (k in gemeldet or r["schicht"]):
+            neu[k] = gemeldet.get(k) or jetzt.isoformat(timespec="seconds")
+            if k not in gemeldet:
+                texte.append(f"⚠️ Terminal „{r['name']}“ ({r['objekt']}) ist seit {r['zuletzt_gesehen']:%H:%M} Uhr offline "
+                             f"(über {OFFLINE_MIN} Min.), Schicht läuft: {r['schicht']}. Stempel werden auf dem Tablet gespeichert "
+                             f"und nachgesendet, sobald es wieder Netz hat – bitte WLAN/Strom am Tablet prüfen.")
+        elif not r["offline"] and k in gemeldet:
+            texte.append(f"✅ Terminal „{r['name']}“ ({r['objekt']}) ist wieder online.")
+        w = f"w{r['id']}"
+        if r["warte_alt"] and not r["offline"]:
+            neu[w] = gemeldet.get(w) or jetzt.isoformat(timespec="seconds")
+            if w not in gemeldet:
+                texte.append(f"⚠️ Terminal „{r['name']}“ ({r['objekt']}): {r['warte_anzahl']} Stempel seit "
+                             f"{r['warte_aeltester']:%H:%M} Uhr noch nicht am Server angekommen. Bitte Tablet prüfen.")
+        elif r["warte_anzahl"] and w in gemeldet:
+            neu[w] = gemeldet[w]
+    for t in texte:
+        melden(t)
+    if neu != gemeldet:
+        db.execute(text("""INSERT INTO app_settings (key, value, updated_at) VALUES (:k, :v, now())
+                           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()"""),
+                   {"k": OFFLINE_KEY, "v": json.dumps(neu)})
+        db.commit()
+    return texte
+
+
+# ------------------------------------------------------------------ Offline-Stempel (Drazen 30.11.2026 20:45)
+
+BACKEND = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OFFLINE_KEY_FILE = os.path.join(BACKEND, "secrets", "terminal_offline_key.pem")
+NACHREICHEN_MAX = timedelta(hours=48)     # aeltere Stempel nicht automatisch buchen (Admin prueft)
+ZUKUNFT_MAX = timedelta(minutes=2)
+_privat = None
+
+
+def _offline_privat():
+    """RSA-Schluessel fuer die PIN in gespeicherten Stempeln: backend/secrets (0600), beim ersten Gebrauch erzeugt."""
+    global _privat
+    if _privat:
+        return _privat
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    if not os.path.exists(OFFLINE_KEY_FILE):
+        k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem = k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        os.makedirs(os.path.dirname(OFFLINE_KEY_FILE), exist_ok=True)
+        try:
+            fd = os.open(OFFLINE_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(pem)
+        except FileExistsError:
+            pass
+    with open(OFFLINE_KEY_FILE, "rb") as f:
+        _privat = serialization.load_pem_private_key(f.read(), None)
+    return _privat
+
+
+def offline_schluessel():
+    """Oeffentlicher Schluessel (SPKI, base64) fuer das Tablet."""
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    return base64.b64encode(_offline_privat().public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).decode()
+
+
+def offline_pin(pin_enc, stempel_id, employee_id):
+    """PIN aus einem gespeicherten Stempel; nur gueltig, wenn sie zu genau diesem Stempel und MA gehoert."""
+    import base64
+    import json
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    try:
+        roh = _offline_privat().decrypt(base64.b64decode(pin_enc or ""), padding.OAEP(
+            mgf=padding.MGF1(algorithm=hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+        d = json.loads(roh)
+    except Exception:
+        return None
+    return d.get("pin") if d.get("id") == stempel_id and int(d.get("e") or 0) == employee_id else None
+
+
+def geraet_zeit(s):
+    """ISO-Zeit vom Tablet (UTC mit Z) -> lokale Zeit ohne Zone, wie time_entries."""
+    import pytz
+    d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    if d.tzinfo is None:
+        d = pytz.utc.localize(d)
+    return d.astimezone(pytz.timezone("Europe/Berlin")).replace(tzinfo=None)
+
+
+def stempel_gemerkt(db, stempel_id):
+    r = _q(db, "SELECT * FROM terminal_stempel WHERE stempel_id = :s", s=stempel_id)
+    return r[0] if r else None
+
+
+def stempel_merken(db, stempel_id, g, employee_id, aktion, zeit, gespeichert, status, entry_id=None, grund=None):
+    db.execute(text("""INSERT INTO terminal_stempel (stempel_id, geraet_id, employee_id, aktion, geraet_zeit, gespeichert,
+                                                     status, time_entry_id, grund)
+                       VALUES (:s, :g, :e, :a, :z, :gs, :st, :t, :gr) ON CONFLICT (stempel_id) DO NOTHING"""),
+               {"s": stempel_id, "g": g["id"], "e": employee_id, "a": aktion, "z": zeit, "gs": gespeichert, "st": status,
+                "t": entry_id, "gr": (grund or "")[:500] or None})
+
+
+def warte_melden(db, g, anzahl, aeltester):
+    """Was das Tablet noch nicht senden konnte (bei jedem Abgleich)."""
+    try:
+        alt = geraet_zeit(aeltester) if anzahl and aeltester else None
+    except ValueError:
+        alt = None
+    db.execute(text("UPDATE terminal_geraete SET warte_anzahl = :n, warte_aeltester = :a WHERE id = :i"),
+               {"n": max(0, min(int(anzahl or 0), 9999)), "a": alt, "i": g["id"]})
+    db.commit()

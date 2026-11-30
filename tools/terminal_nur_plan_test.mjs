@@ -127,6 +127,7 @@ try {
   sql(`DELETE FROM km_daily_entries WHERE employee_id = ${EMP} AND time_entry_id > ${START_ID}`);
   sql(`DELETE FROM time_entries WHERE employee_id = ${EMP} AND id > ${START_ID}`);
   sql(`DELETE FROM schedules WHERE employee_id = ${EMP} AND id > ${START_S} AND notes = 'Terminal-Browsertest'`);
+  sql(`DELETE FROM terminal_stempel WHERE geraet_id > ${START_G}`);
   sql(`DELETE FROM terminal_geraete WHERE id > ${START_G}`);
   sql(`DELETE FROM terminal_pin WHERE employee_id = ${EMP}`);
   console.log(fehler ? `FEHLER: ${fehler}` : 'ALLES OK');

@@ -185,6 +185,16 @@ def init_scheduler():
             max_instances=1,
         )
 
+    # Job 19: Terminal-Tablet ueber 10 Min offline waehrend einer Schicht -> Telegram an Admin (services/terminal.py)
+    if features.an("TERMINAL"):
+        scheduler.add_job(
+            terminal_offline_pruefen,
+            IntervalTrigger(minutes=2),
+            id='terminal_offline_pruefen',
+            replace_existing=True,
+            max_instances=1,
+        )
+
     # Job 18: Upload-PC Lohnabrechnungen meldet sich nicht (stuendlich 07-21 Uhr, services/lohn_upload_pc.py)
     if features.an("ABSCHLUSS"):
         scheduler.add_job(
@@ -1407,6 +1417,20 @@ def remind_plan_next_week():
         logger.info(f"Dienstplan-Erinnerung: {r}")
     except Exception as e:
         logger.error(f"Fehler in remind_plan_next_week: {e}")
+        db.rollback()
+    finally:
+        db.close()
+
+
+def terminal_offline_pruefen():
+    """Alle 2 Min: Terminal ueber 10 Min ohne Meldung waehrend einer Schicht am Objekt -> Telegram, einmal je Ausfall."""
+    from app.services.terminal import offline_pruefen
+    db = SessionLocal()
+    try:
+        for t in offline_pruefen(db):
+            logger.info(f"Terminal-Meldung: {t}")
+    except Exception as e:
+        logger.error(f"Fehler in terminal_offline_pruefen: {e}")
         db.rollback()
     finally:
         db.close()

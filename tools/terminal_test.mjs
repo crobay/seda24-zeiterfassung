@@ -1,7 +1,7 @@
 // NUR DEV: Terminal-Modus (Drazen 24.11.2026) im Browser - Android-Tablet quer, Test-Objekt 25 (TEST BrowserStack), T9999.
 // Ablauf: Einrichtung (Login gemockt mit echtem DEV-Admin-Token) -> Start (T9999 per Dienstplan) -> PIN falsch/richtig -> KOMMEN ✓
 // -> nach 5 s Start, Kachel "da seit" -> GEHEN ✓ -> DB: quelle='terminal', Server-Zeit, kein client_id.
-// Kein WLAN (offline + Captive Portal) -> roter Hinweis, nichts gebucht. Cockpit-Seite Terminal (PIN, Widerrufen).
+// Netzausfall: terminal_netz_test.mjs. Cockpit-Seite Terminal (PIN, Widerrufen).
 // Am Ende werden Testbuchungen, Test-Terminals und die T9999-PIN in dev_cockpit geloescht.
 // Aufruf (aus backend/): CK_TOKEN=$(venv/bin/python ../tools/dev_token.py <admin-mail>) node ../tools/terminal_test.mjs <ordner>
 import path from 'path';
@@ -111,32 +111,7 @@ try {
   await page.click('[data-term-fertig]');   // Tippen = sofort zurueck
   await page.waitForSelector('[data-term-start]');
 
-  console.log('Kein WLAN');
-  await ctx.setOffline(true);
-  await page.waitForSelector('[data-term-offline]', { timeout: 20000 });
-  ok('roter Hinweis', (await page.textContent('[data-term-offline]')).includes('Kein WLAN – bitte mit Lidl-WLAN verbinden'));
-  ok('Knopf WLAN-Anmeldung', await page.isVisible('[data-term-portal]'));
-  await shot('09_kein_wlan');
-  // Captive Portal: Netz da, aber Anmeldeseite statt unserem Server
-  await page.route('**/api/v1/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Lidl WLAN Login</body></html>' }));
-  await ctx.setOffline(false);
-  await page.waitForTimeout(2500);
-  ok('Captive Portal: Hinweis bleibt', await page.isVisible('[data-term-offline]'));
-  await page.unroute('**/api/v1/**');
-  await page.waitForSelector('[data-term-offline]', { state: 'detached', timeout: 20000 });
-  ok('Netz zurueck: Hinweis weg', true);
-
-  console.log('Netz weg beim Stempeln');
-  await page.click('[data-term-kachel="Test iPhone"]');
-  await tippePin(PIN);
-  await page.waitForSelector('[data-term-knopf="kommen"]');
-  await page.route('**/api/v1/terminal/stempeln', (r) => r.abort('internetdisconnected'));
-  await page.click('[data-term-knopf="kommen"]');
-  await page.waitForSelector('[data-term-offline]');
-  ok('nicht gebucht, roter Hinweis', sql(`SELECT count(*) FROM time_entries WHERE employee_id = ${EMP} AND id > ${eid}`) === '0');
-  await page.unroute('**/api/v1/terminal/stempeln');
-  ok('keine Warteschlange', await page.evaluate(() => !Object.keys(localStorage).some((k) => /queue|warteschlange/i.test(k) && localStorage.getItem(k) && localStorage.getItem(k) !== '[]')));
-  await page.waitForSelector('[data-term-offline]', { state: 'detached', timeout: 20000 });
+  // Netzausfall: tools/terminal_netz_test.mjs (seit 30.11.2026: Stempel wird gespeichert und nachgereicht)
 
   console.log('Cockpit');
   const ck = await ctx.newPage();
@@ -172,6 +147,7 @@ try {
   sql(`DELETE FROM audit_log WHERE action LIKE 'terminal_%' AND ((entity_type = 'time_entry' AND entity_id > ${START_ID})
        OR (entity_type = 'terminal_geraet' AND entity_id > ${START_G}) OR (entity_type = 'terminal_pin' AND entity_id = ${EMP}))`);
   sql(`DELETE FROM time_entries WHERE employee_id = ${EMP} AND id > ${START_ID}`);
+  sql(`DELETE FROM terminal_stempel WHERE geraet_id > ${START_G}`);
   sql(`DELETE FROM terminal_geraete WHERE id > ${START_G}`);
   sql(`DELETE FROM terminal_pin WHERE employee_id = ${EMP}`);
   sql(`DELETE FROM schedules WHERE id = ${SCHED}`);

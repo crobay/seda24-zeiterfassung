@@ -186,6 +186,7 @@ try {
   sql(`DELETE FROM audit_log WHERE id > ${START_A} AND (action LIKE 'terminal_%' OR entity_type IN ('terminal_pin', 'terminal_geraet'))`);
   sql(`DELETE FROM audit_log WHERE id > ${START_A} AND entity_type = 'time_entry' AND entity_id > ${START_ID}`);
   sql(`DELETE FROM time_entries WHERE employee_id = ${EMP} AND id > ${START_ID}`);
+  sql(`DELETE FROM terminal_stempel WHERE geraet_id > ${START_G}`);
   sql(`DELETE FROM terminal_geraete WHERE id > ${START_G}`);
   sql(`DELETE FROM terminal_pin WHERE employee_id = ${EMP}`);
   sql(`DELETE FROM schedules WHERE id = ${SCHED}`);
