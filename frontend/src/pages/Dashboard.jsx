@@ -13,6 +13,7 @@ import SelbstbuchungTab from "../components/SelbstbuchungTab";
 import Bie2Stempeluhr from "../components/Bie2Stempeluhr";
 import DienstplanTab from "../components/DienstplanTab";
 import MaterialTab from "../components/MaterialTab";
+import { StempeluhrPinKarte, StempeluhrPinDialog, ladePin } from "../components/StempeluhrPin";
 import { getPendingNotifications } from '../services/pushService';
 import { saveCObjects, loadCachedCObjects, saveTodayShifts, loadCachedTodayShifts } from '../services/cObjectsCache';
 
@@ -25,6 +26,11 @@ const Dashboard = () => {
     .then((r) => setMaterialObjekte(r.data.objekte.length + (r.data.meldungen.some((m) => m.status !== 'erledigt') ? 0.5 : 0)))
     .catch(() => setMaterialObjekte(0));
   useEffect(() => { ladeMaterial(); }, []); // eslint-disable-line
+  // Stempeluhr-PIN (Terminal): Start-PIN-Karte + Mehr › Meine Stempeluhr-PIN (Drazen 30.11.2026)
+  const [pinInfo, setPinInfo] = useState(null);
+  const [pinDialog, setPinDialog] = useState(false);
+  useEffect(() => { ladePin().then(setPinInfo); }, []);
+  const pinDialogZu = () => { setPinDialog(false); ladePin().then(setPinInfo); };
   const [isWorking, setIsWorking] = useState(false);
   const [workStartTime, setWorkStartTime] = useState(null);
   const [todayHours, setTodayHours] = useState(0);
@@ -983,6 +989,32 @@ const Dashboard = () => {
                 Nachricht senden
               </button>
 
+              {pinInfo && (
+              <button
+                data-menu-pin
+                onClick={() => { setPinDialog(true); setShowMoreMenu(false); }}
+                style={{
+                  width: '100%',
+                  padding: '16px',
+                  marginTop: '12px',
+                  backgroundColor: '#f8f9fa',
+                  color: '#333',
+                  border: 'none',
+                  borderRadius: '12px',
+                  fontSize: '16px',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px'
+                }}
+              >
+                <Lock size={24} />
+                Meine Stempeluhr-PIN
+                {pinInfo.status === 'start' && <span style={{ marginLeft: 'auto', background: '#F9B233', color: '#1e3a5f', borderRadius: 999, padding: '2px 10px', fontSize: 12 }}>bitte ändern</span>}
+              </button>
+              )}
+
               <button
                 onClick={() => {
                   setShowPasswordChange(true);
@@ -1285,6 +1317,7 @@ const Dashboard = () => {
             </div>
           </div>
 
+          {activeTab === 'stempeluhr' && <StempeluhrPinKarte info={pinInfo} onAendern={() => setPinDialog(true)} />}
           {/* TAB-INHALT */}
           <div className="bg-white rounded-2xl shadow-xl p-8" style={{ marginBottom: '20px' }}>
             {activeTab === 'stempeluhr' ? (
@@ -1388,6 +1421,7 @@ const Dashboard = () => {
 
           {/* BOTTOM NAVIGATION */}
           <BottomNav categoryLabel="Übersicht" />
+          {pinDialog && <StempeluhrPinDialog onClose={pinDialogZu} />}
         </div>
       </div>
     );
@@ -1431,6 +1465,7 @@ const Dashboard = () => {
             </div>
           </div>
 
+          {activeTab === 'stempeluhr' && <StempeluhrPinKarte info={pinInfo} onAendern={() => setPinDialog(true)} />}
           {/* TAB-INHALT */}
           <div className="bg-white rounded-2xl shadow-xl p-6" style={{ marginBottom: '20px' }}>
             {activeTab === 'stempeluhr' ? (
@@ -1840,6 +1875,7 @@ const Dashboard = () => {
 
           {/* BOTTOM NAVIGATION */}
           <BottomNav categoryLabel="Schichten" />
+          {pinDialog && <StempeluhrPinDialog onClose={pinDialogZu} />}
         </div>
 
         {/* SCHICHT-MODAL (Kat B) */}
@@ -2093,7 +2129,8 @@ const Dashboard = () => {
           </div>
         </div>
 
-        {/* TAB-INHALT */}
+        {activeTab === 'stempeluhr' && <StempeluhrPinKarte info={pinInfo} onAendern={() => setPinDialog(true)} />}
+          {/* TAB-INHALT */}
         <div className="bg-white rounded-2xl shadow-xl p-8" style={{ marginBottom: '20px' }}>
           {activeTab === 'stempeluhr' ? (
             <>
@@ -2183,6 +2220,7 @@ const Dashboard = () => {
 
         {/* BOTTOM NAVIGATION */}
         <BottomNav categoryLabel="Stempel" />
+          {pinDialog && <StempeluhrPinDialog onClose={pinDialogZu} />}
       </div>
 
       {/* SCHICHT-MODAL (Kat C) */}

@@ -2,12 +2,16 @@
 
 - Admin/Objektleitung registriert das Geraet einmal fuer ein Objekt -> Geraete-Token (nur Hash in der DB),
   im Cockpit sichtbar und widerrufbar.
-- MA tippt seinen Namen, gibt seine persoenliche 4-stellige PIN ein (bcrypt, im Cockpit je MA setzbar)
+- MA tippt seinen Namen, gibt seine persoenliche 4-stellige PIN ein (bcrypt). Die PIN vergibt der MA selbst
+  (App › Mehr › Meine Stempeluhr-PIN); bis dahin gilt eine Start-PIN, beim ersten Stempeln damit ist eine eigene Pflicht.
+  Im Cockpit nur Status + "PIN zuruecksetzen" (neue Start-PIN), nie die PIN selbst (Drazen 30.11.2026 16:13).
   und bekommt einen kurzen Stempel-Schein (90 Sek), mit dem genau ein Kommen/Gehen gebucht wird.
 - Gestempelt wird nur online mit Server-Uhrzeit (kein client_timestamp, keine Warteschlange).
   Die Buchung laeuft ueber dieselbe Logik wie die App (time_entries.check_in/check_out) und bekommt quelle='terminal'.
 """
 import hashlib
+import hmac
+import logging
 import os
 import re
 import secrets
@@ -23,7 +27,11 @@ PIN_MAX_FEHLER_MA = 5                 # danach MA 10 Min gesperrt
 PIN_MAX_FEHLER_GERAET = 15            # danach Geraet 10 Min gesperrt (Durchprobieren verschiedener Namen)
 SPERRE = timedelta(minutes=10)
 OBJ_URLAUB, OBJ_KRANK = 999, 19
-TRIVIAL = {"0000", "1111", "2222", "3333", "4444", "5555", "6666", "7777", "8888", "9999", "1234", "4321"}
+# Zu leichte PINs: gleiche Ziffern, auf-/absteigende Folgen (0123 ... 6789, 9876 ... 3210)
+TRIVIAL = ({d * 4 for d in "0123456789"} | {"".join(str(i + k) for k in range(4)) for i in range(7)}
+           | {"".join(str(i - k) for k in range(4)) for i in range(3, 10)})
+START_WECHSEL_SEK = 180                # Zeit, um am Terminal nach der Start-PIN die eigene PIN festzulegen
+logger = logging.getLogger(__name__)
 
 
 def _hash(token):
@@ -98,50 +106,149 @@ def widerrufen(db, gid, user_id):
 # ------------------------------------------------------------------ PINs
 
 def pins(db):
-    """Aktive MA mit PIN-Status fuer das Cockpit (Test-MA am Ende, fuer Test-Terminals)."""
+    """Aktive MA mit PIN-Status fuer das Cockpit - nie die PIN selbst (Test-MA am Ende, fuer Test-Terminals).
+    status: keine | start (Start-PIN aktiv) | eigen (eigene PIN gesetzt); gesperrt nach Fehlversuchen."""
     return _q(db, """SELECT e.id, e.first_name || ' ' || e.last_name AS name, e.personal_nr, coalesce(e.is_test, false) AS test,
                             p.gesetzt_am, (p.employee_id IS NOT NULL) AS hat_pin,
-                            (p.gesperrt_bis IS NOT NULL AND p.gesperrt_bis > now()) AS gesperrt
+                            CASE WHEN p.employee_id IS NULL THEN 'keine' ELSE p.art END AS status,
+                            (p.gesperrt_bis IS NOT NULL AND p.gesperrt_bis > now()) AS gesperrt, p.gesperrt_bis
                        FROM employees e LEFT JOIN terminal_pin p ON p.employee_id = e.id
                       WHERE coalesce(e.is_active, true)
                       ORDER BY coalesce(e.is_test, false), e.last_name, e.first_name""")
 
 
-def pin_setzen(db, employee_id, pin, user_id):
-    """pin=None -> zufaellige PIN erzeugen (wird einmal zurueckgegeben, damit die OL sie dem MA sagen kann)."""
-    e = _q(db, "SELECT id, first_name || ' ' || last_name AS name FROM employees WHERE id = :e", e=employee_id)
+def pin_fehler(pin, pin2=None):
+    """Klartext, warum die PIN nicht geht, sonst None."""
+    pin = str(pin or "").strip()
+    if not re.fullmatch(r"\d{4}", pin):
+        return "Die PIN muss genau 4 Ziffern haben"
+    if pin in TRIVIAL:
+        return "Diese PIN ist zu leicht zu erraten (z. B. 1234, 0000 oder gleiche Ziffern) – bitte eine andere wählen"
+    if pin2 is not None and str(pin2).strip() != pin:
+        return "Die beiden Eingaben sind nicht gleich – bitte noch einmal"
+    return None
+
+
+def _start_pin(nonce):
+    """Start-PIN aus Server-Schluessel + Zufallswert (die PIN selbst steht nirgends in der DB)."""
+    h = hmac.new((_key() or "").encode(), f"terminal-start-pin:{nonce}".encode(), hashlib.sha256).digest()
+    return f"{int.from_bytes(h[:4], 'big') % 10000:04d}"
+
+
+def _name(db, employee_id):
+    e = _q(db, "SELECT first_name || ' ' || last_name AS name, telegram_chat_id FROM employees WHERE id = :e", e=employee_id)
     if not e:
         raise LookupError("Mitarbeiter nicht gefunden")
-    if pin is None:
-        while True:
-            pin = f"{secrets.randbelow(10000):04d}"
-            if pin not in TRIVIAL:
-                break
-    pin = str(pin).strip()
-    if not re.fullmatch(r"\d{4}", pin):
-        raise ValueError("Die PIN muss genau 4 Ziffern haben")
-    if pin in TRIVIAL:
-        raise ValueError("Diese PIN ist zu leicht zu erraten (z. B. 1234 oder 0000) – bitte eine andere wählen")
-    db.execute(text("""INSERT INTO terminal_pin (employee_id, pin_hash, gesetzt_am, gesetzt_von, fehler, gesperrt_bis)
-                       VALUES (:e, :h, now(), :u, 0, NULL)
+    return e[0]
+
+
+def start_pin_anlegen(db, employee_id, user_id, wo, telegram=False):
+    """Neue zufaellige Start-PIN (ersetzt jede bisherige PIN). Rueckgabe: die PIN (nur fuer den MA selbst bzw. Telegram)."""
+    e = _name(db, employee_id)
+    while True:
+        nonce = secrets.token_hex(8)
+        pin = _start_pin(nonce)
+        if pin not in TRIVIAL:
+            break
+    db.execute(text("""INSERT INTO terminal_pin (employee_id, pin_hash, gesetzt_am, gesetzt_von, fehler, gesperrt_bis, art, start_nonce)
+                       VALUES (:e, :h, now(), :u, 0, NULL, 'start', :n)
                        ON CONFLICT (employee_id) DO UPDATE SET pin_hash = :h, gesetzt_am = now(), gesetzt_von = :u,
-                                                             fehler = 0, gesperrt_bis = NULL"""),
-               {"e": employee_id, "h": get_password_hash(pin), "u": user_id})
+                                                             fehler = 0, gesperrt_bis = NULL, art = 'start', start_nonce = :n"""),
+               {"e": employee_id, "h": get_password_hash(pin), "u": user_id, "n": nonce})
     from app.services.booking_service import log_audit
-    log_audit(db, user_id, employee_id, "terminal_pin_gesetzt", entity_type="terminal_pin", entity_id=employee_id,
-              details=f"Terminal-PIN fuer {e[0]['name']} gesetzt")   # PIN selbst nie ins Protokoll
+    log_audit(db, user_id, employee_id, "terminal_pin_start", entity_type="terminal_pin", entity_id=employee_id,
+              details=f"Start-PIN fuer {e['name']} angelegt ({wo})")   # PIN selbst nie ins Protokoll
     db.commit()
-    return {"employee_id": employee_id, "name": e[0]["name"], "pin": pin}
+    if telegram and e["telegram_chat_id"]:
+        _telegram_start_pin(e["telegram_chat_id"], pin)
+    return pin
 
 
-def pin_loeschen(db, employee_id, user_id):
-    n = db.execute(text("DELETE FROM terminal_pin WHERE employee_id = :e"), {"e": employee_id}).rowcount
-    if n:
-        from app.services.booking_service import log_audit
-        log_audit(db, user_id, employee_id, "terminal_pin_geloescht", entity_type="terminal_pin", entity_id=employee_id,
-                  details="Terminal-PIN geloescht")
+def _telegram_start_pin(chat_id, pin):
+    """Start-PIN an den MA selbst (nur wenn Telegram verknuepft; DEV hat keinen Bot). Text wird nicht protokolliert."""
+    try:
+        from app.services.telegram_bot import send_message_sync
+        send_message_sync(int(chat_id), f"🔑 Deine Start-PIN für die Stempeluhr: <b>{pin}</b>\n"
+                                        "Beim ersten Stempeln am Terminal legst du deine eigene PIN fest. "
+                                        "Ändern kannst du sie jederzeit in der SEDA24-App unter Mehr › Meine Stempeluhr-PIN.")
+    except Exception as x:   # Telegram darf das Zuruecksetzen nie verhindern
+        logger.error(f"Start-PIN per Telegram nicht gesendet: {type(x).__name__}")
+
+
+def pin_zuruecksetzen(db, employee_id, user_id):
+    """Cockpit: neue Start-PIN (der MA sieht sie in seiner App bzw. per Telegram) - die PIN kommt nicht zurueck."""
+    start_pin_anlegen(db, employee_id, user_id, "Cockpit: PIN zurückgesetzt", telegram=True)
+    return {"ok": True, "status": "start", "telegram": bool(_name(db, employee_id)["telegram_chat_id"])}
+
+
+def eigene_setzen(db, employee_id, pin, pin2, user_id, wo):
+    f = pin_fehler(pin, pin2)
+    if f:
+        raise ValueError(f)
+    p = _q(db, "SELECT art, start_nonce FROM terminal_pin WHERE employee_id = :e", e=employee_id)
+    if p and p[0]["art"] == "start" and p[0]["start_nonce"] and _start_pin(p[0]["start_nonce"]) == str(pin).strip():
+        raise ValueError("Bitte nicht die Start-PIN nehmen – wähle eine eigene")
+    db.execute(text("""INSERT INTO terminal_pin (employee_id, pin_hash, gesetzt_am, gesetzt_von, fehler, gesperrt_bis, art, start_nonce)
+                       VALUES (:e, :h, now(), :u, 0, NULL, 'eigen', NULL)
+                       ON CONFLICT (employee_id) DO UPDATE SET pin_hash = :h, gesetzt_am = now(), gesetzt_von = :u,
+                                                             fehler = 0, gesperrt_bis = NULL, art = 'eigen', start_nonce = NULL"""),
+               {"e": employee_id, "h": get_password_hash(str(pin).strip()), "u": user_id})
+    from app.services.booking_service import log_audit
+    log_audit(db, user_id, employee_id, "terminal_pin_selbst", entity_type="terminal_pin", entity_id=employee_id,
+              details=f"Eigene Terminal-PIN festgelegt ({wo})")
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "status": "eigen"}
+
+
+def relevant(db, employee_id):
+    """MA arbeitet an einem Objekt mit Terminal (Zuweisung oder Schicht +-30 Tage) -> Hinweis-Karte in der App."""
+    return bool(_q(db, """SELECT 1 FROM terminal_geraete g
+                          WHERE g.widerrufen_am IS NULL AND (
+                                EXISTS (SELECT 1 FROM employee_object_assignments a WHERE a.employee_id = :e
+                                          AND a.object_id = g.object_id AND coalesce(a.is_active, true))
+                             OR EXISTS (SELECT 1 FROM schedules s WHERE s.employee_id = :e AND s.object_id = g.object_id
+                                          AND s.date BETWEEN current_date - 30 AND current_date + 30)) LIMIT 1""", e=employee_id))
+
+
+def mein(db, employee_id, user_id, anlegen=False):
+    """Eigene App: Status + Start-PIN (nur hier sichtbar). Ohne PIN wird eine Start-PIN angelegt, wenn der MA sie
+    aufruft (Mehr › Meine Stempeluhr-PIN) oder an einem Objekt mit Terminal arbeitet."""
+    rel = relevant(db, employee_id)
+    p = _q(db, "SELECT art, start_nonce, gesetzt_am, gesperrt_bis FROM terminal_pin WHERE employee_id = :e", e=employee_id)
+    start = None
+    if not p and (anlegen or rel):
+        start = start_pin_anlegen(db, employee_id, user_id, "App")
+        p = _q(db, "SELECT art, start_nonce, gesetzt_am, gesperrt_bis FROM terminal_pin WHERE employee_id = :e", e=employee_id)
+    if not p:
+        return {"status": "keine", "relevant": rel}
+    p = p[0]
+    if p["art"] == "start" and start is None:
+        start = _start_pin(p["start_nonce"]) if p["start_nonce"] else None
+        h = _q(db, "SELECT pin_hash FROM terminal_pin WHERE employee_id = :e", e=employee_id)[0]["pin_hash"]
+        if not start or not verify_password(start, h):   # z. B. Server-Schluessel gewechselt -> neue Start-PIN
+            start = start_pin_anlegen(db, employee_id, user_id, "App, Start-PIN erneuert")
+    gesperrt = bool(p["gesperrt_bis"] and p["gesperrt_bis"] > datetime.now())
+    return {"status": p["art"], "start_pin": start if p["art"] == "start" else None, "relevant": rel,
+            "gesetzt_am": p["gesetzt_am"].isoformat() if p["gesetzt_am"] else None,
+            "gesperrt_bis": p["gesperrt_bis"].strftime("%H:%M") if gesperrt else None}
+
+
+def ist_start_pin(db, employee_id):
+    r = _q(db, "SELECT art FROM terminal_pin WHERE employee_id = :e", e=employee_id)
+    return bool(r) and r[0]["art"] == "start"
+
+
+def wechsel_schein(gid, employee_id):
+    exp = datetime.utcnow() + timedelta(seconds=START_WECHSEL_SEK)
+    return jwt.encode({"typ": "pinwechsel", "g": gid, "e": employee_id, "exp": exp}, _key(), algorithm="HS256")
+
+
+def wechsel_schein_pruefen(s, gid):
+    try:
+        d = jwt.decode(s or "", _key(), algorithms=["HS256"])
+    except JWTError:
+        return None
+    return d.get("e") if d.get("typ") == "pinwechsel" and d.get("g") == gid else None
 
 
 def pin_pruefen(db, g, employee_id, pin):
@@ -151,7 +258,7 @@ def pin_pruefen(db, g, employee_id, pin):
         raise ValueError(f"Zu viele falsche PINs – Terminal bis {g['gesperrt_bis']:%H:%M} gesperrt")
     p = _q(db, "SELECT pin_hash, fehler, gesperrt_bis FROM terminal_pin WHERE employee_id = :e", e=employee_id)
     if not p:
-        raise LookupError("Für dich ist noch keine PIN hinterlegt – bitte bei der Objektleitung melden")
+        raise LookupError("Für dich gibt es noch keine PIN – öffne die SEDA24-App › Mehr › Meine Stempeluhr-PIN")
     p = p[0]
     if p["gesperrt_bis"] and p["gesperrt_bis"] > jetzt:
         raise ValueError(f"Zu viele falsche PINs – bitte ab {p['gesperrt_bis']:%H:%M} wieder versuchen oder Objektleitung fragen")

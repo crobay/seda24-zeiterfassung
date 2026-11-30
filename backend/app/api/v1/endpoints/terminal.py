@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.v1.endpoints.admin import verify_admin_or_objektleiter
+from app.api.v1.endpoints.auth import get_current_user
 from app.api.v1.endpoints.time_entries import check_in, check_out, get_client_ip
 from app.db.database import get_db
 from app.models.models import User
@@ -74,6 +75,30 @@ def pin(data: dict, g=Depends(_geraet), db: Session = Depends(get_db)):
         _fehler(x)
     if not ok:
         raise HTTPException(403, "PIN falsch – bitte noch einmal")
+    if tm.ist_start_pin(db, eid):   # erstes Stempeln mit Start-PIN: erst eigene PIN festlegen (zweimal), dann stempeln
+        return {"pin_wechsel": True, "wechsel_schein": tm.wechsel_schein(g["id"], eid), "gueltig_sek": tm.START_WECHSEL_SEK,
+                "name": f"{ma['first_name']} {ma['last_name']}", "vorname": ma["first_name"]}
+    return _pin_antwort(db, g, ma, eid)
+
+
+@router.post("/pin-neu")
+def pin_neu(data: dict, g=Depends(_geraet), db: Session = Depends(get_db)):
+    """Nach der Start-PIN: eigene PIN zweimal -> gespeichert, danach wie /pin (Stempel-Schein)."""
+    eid = tm.wechsel_schein_pruefen(data.get("wechsel_schein"), g["id"])
+    if not eid:
+        raise HTTPException(401, "Zeit abgelaufen – bitte Namen und Start-PIN noch einmal")
+    ma = tm.mitarbeiter(db, g, eid)
+    if not ma:
+        raise HTTPException(404, "Mitarbeiter nicht gefunden")
+    try:
+        tm.eigene_setzen(db, eid, data.get("pin"), data.get("pin2"), ma["user_id"], f"Terminal '{g['name']}'")
+    except ValueError as x:
+        db.rollback()
+        raise HTTPException(400, str(x))
+    return _pin_antwort(db, g, ma, eid)
+
+
+def _pin_antwort(db, g, ma, eid):
     st = tm.status(db, eid)
     return {"schein": tm.schein(g["id"], eid), "gueltig_sek": tm.SCHEIN_SEK,
             "name": f"{ma['first_name']} {ma['last_name']}", "vorname": ma["first_name"],
@@ -141,15 +166,35 @@ def widerrufen(gid: int, db: Session = Depends(get_db), user=Depends(verify_admi
 
 
 @cockpit_router.put("/pins/{employee_id}")
-def pin_setzen(employee_id: int, data: dict, db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
-    """{pin: '4711'} setzt die PIN, {zufall: true} erzeugt eine (wird einmal angezeigt)."""
+def pin_setzen(employee_id: int, data: dict = None, db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
+    """PIN zuruecksetzen = neue Start-PIN (sieht nur der MA in seiner App / per Telegram). Eine PIN vorgeben geht nicht
+    mehr (Drazen 30.11.2026: "Ich vergebe keine PIN.")."""
     try:
-        return tm.pin_setzen(db, employee_id, None if data.get("zufall") else data.get("pin"), user.id)
+        return tm.pin_zuruecksetzen(db, employee_id, user.id)
     except (ValueError, LookupError) as x:
         db.rollback()
         _fehler(x)
 
 
-@cockpit_router.delete("/pins/{employee_id}")
-def pin_loeschen(employee_id: int, db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
-    return tm.pin_loeschen(db, employee_id, user.id)
+# ------------------------------------------------------------------ Eigene App (Mehr › Meine Stempeluhr-PIN)
+
+def _eigener_ma(db, user):
+    r = db.execute(text("SELECT id FROM employees WHERE user_id = :u"), {"u": user.id}).scalar()
+    if not r:
+        raise HTTPException(404, "Kein Mitarbeiterkonto")
+    return r
+
+
+@router.get("/mein-pin")
+def mein_pin(anlegen: bool = False, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Status der eigenen PIN; Start-PIN nur hier (fuer den MA selbst). anlegen=1: ohne PIN eine Start-PIN anlegen."""
+    return tm.mein(db, _eigener_ma(db, user), user.id, anlegen)
+
+
+@router.put("/mein-pin")
+def mein_pin_setzen(data: dict, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    try:
+        return tm.eigene_setzen(db, _eigener_ma(db, user), data.get("pin"), data.get("pin2"), user.id, "App")
+    except ValueError as x:
+        db.rollback()
+        raise HTTPException(400, str(x))

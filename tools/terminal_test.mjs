@@ -3,7 +3,7 @@
 // -> nach 5 s Start, Kachel "da seit" -> GEHEN ✓ -> DB: quelle='terminal', Server-Zeit, kein client_id.
 // Kein WLAN (offline + Captive Portal) -> roter Hinweis, nichts gebucht. Cockpit-Seite Terminal (PIN, Widerrufen).
 // Am Ende werden Testbuchungen, Test-Terminals und die T9999-PIN in dev_cockpit geloescht.
-// Aufruf: CK_TOKEN=$(./venv/bin/python ../tools/dev_token.py <admin-mail>) node terminal_test.mjs <ordner>
+// Aufruf (aus backend/): CK_TOKEN=$(venv/bin/python ../tools/dev_token.py <admin-mail>) node ../tools/terminal_test.mjs <ordner>
 import path from 'path';
 import fs from 'fs';
 import { execFileSync } from 'child_process';
@@ -26,7 +26,10 @@ const api = async (m, p, body) => (await fetch(`${API}${p}`, { method: m, header
 const PIN = String(2000 + Math.floor(Math.random() * 7000)).replace(/^(\d)\1{3}$/, '2468');
 
 if (sql(`SELECT count(*) FROM time_entries WHERE employee_id = ${EMP} AND check_out IS NULL`) !== '0') { console.log('T9999 ist eingestempelt - Abbruch'); process.exit(1); }
-await api('PUT', `/cockpit/terminal/pins/${EMP}`, { pin: PIN });
+// PIN setzt der MA selbst (seit 30.11.2026): ueber die eigene App-Schnittstelle mit T9999-Token
+const EMAIL = sql(`SELECT u.email FROM users u JOIN employees e ON e.user_id = u.id WHERE e.id = ${EMP}`);
+const MA_TOKEN = execFileSync('venv/bin/python', ['../tools/dev_token.py', EMAIL]).toString().trim().split('\n').pop();
+await fetch(`${API}/terminal/mein-pin`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${MA_TOKEN}` }, body: JSON.stringify({ pin: PIN, pin2: PIN }) });
 
 const browser = await chromium.launch();
 const ctx = await browser.newContext({
@@ -148,18 +151,10 @@ try {
   await ck.waitForSelector('[data-term-cockpit]');
   const gid = sql(`SELECT max(id) FROM terminal_geraete WHERE name = 'Browsertest Tablet'`);
   ok('Geraet gelistet', await ck.isVisible(`[data-term-geraet="${gid}"]`));
-  ok('T9999 mit PIN', (await ck.textContent('[data-term-ma="Test iPhone"]')).includes('gesetzt'));
+  ok('T9999: eigene PIN gesetzt', (await ck.textContent('[data-term-ma="Test iPhone"]')).includes('eigene PIN gesetzt'));
   ok('Menue-Eintrag Terminal', await ck.isVisible('.ck-nav-item:has-text("Terminal")'));
-  await ck.click('[data-term-pin-setzen="Test iPhone"]');
-  await ck.fill('[data-term-pin-eingabe]', '1234');
-  await ck.click('[data-term-pin-speichern]');
-  await ck.waitForTimeout(800);
-  ok('PIN 1234 abgelehnt', !(await ck.isVisible('[data-term-pin-neu]')));
-  await ck.click('[data-term-zufall]');
-  await ck.waitForSelector('[data-term-pin-neu]');
-  ok('Zufalls-PIN angezeigt (4 Ziffern)', /lautet:\s*\d{4}/.test(await ck.textContent('[data-term-pin-neu]')));
+  ok('Cockpit: nur Status + "PIN zurücksetzen", keine PIN-Eingabe', await ck.isVisible('[data-term-pin-reset="Test iPhone"]') && await ck.locator('[data-term-pin-eingabe]').count() === 0);
   await ck.screenshot({ path: path.join(OUT, '10_cockpit_pin.png') });
-  await ck.keyboard.press('Escape');
   ck.on('dialog', (d) => d.accept());
   await ck.click(`[data-term-widerrufen="${gid}"]`);
   await ck.waitForTimeout(1000);

@@ -163,7 +163,12 @@ function SucheSeite({ token, onWahl, onZurueck, onNetz }) {
   );
 }
 
-function PinSeite({ ma, fehler, busy, onPin, onZurueck }) {
+// Start-PIN erkannt (Drazen 30.11.2026): erst eigene PIN zweimal, dann stempeln. Gleiche Regeln wie in der App.
+const LEICHT = new Set([...'0123456789'].map((d) => d.repeat(4))
+  .concat([0, 1, 2, 3, 4, 5, 6].map((i) => [0, 1, 2, 3].map((k) => i + k).join('')))
+  .concat([3, 4, 5, 6, 7, 8, 9].map((i) => [0, 1, 2, 3].map((k) => i - k).join(''))));
+
+function PinSeite({ ma, fehler, busy, onPin, onZurueck, titel = 'Deine PIN', hinweis = null }) {
   const [pin, setPin] = useState('');
   const tippe = (z) => {
     if (busy || pin.length >= 4) return;
@@ -176,7 +181,8 @@ function PinSeite({ ma, fehler, busy, onPin, onZurueck }) {
       <div style={{ flex: '0 1 420px' }}>
         <div style={{ fontSize: 26, color: '#475569' }}>Hallo</div>
         <div style={{ fontSize: 46, fontWeight: 800, color: NAVY, lineHeight: 1.1 }} data-term-pin-name>{ma.name}</div>
-        <div style={{ fontSize: 28, marginTop: 24, display: 'flex', alignItems: 'center', gap: 10 }}><Lock size={28} />Deine PIN</div>
+        <div style={{ fontSize: 28, marginTop: 24, display: 'flex', alignItems: 'center', gap: 10 }} data-term-pin-titel><Lock size={28} />{titel}</div>
+        {hinweis && <div style={{ fontSize: 20, marginTop: 10, color: '#334155', maxWidth: 420 }} data-term-pin-hinweis>{hinweis}</div>}
         <div style={{ display: 'flex', gap: 16, marginTop: 14 }} data-term-pin-punkte={pin.length}>
           {[0, 1, 2, 3].map((i) => <span key={i} style={{ width: 52, height: 52, borderRadius: 26, border: `4px solid ${NAVY}`, background: i < pin.length ? NAVY : 'white' }} />)}
         </div>
@@ -198,6 +204,7 @@ function KnopfSeite({ info, fehler, busy, onStempeln, onZurueck }) {
   return (
     <div style={{ ...S.inhalt, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 26, textAlign: 'center' }}>
       <div style={{ fontSize: 44, fontWeight: 800, color: NAVY }}>{info.name}</div>
+      {info.pin_neu_ok && <div style={{ fontSize: 24, fontWeight: 700, color: GRUEN }} data-term-pin-neu-ok><Check size={26} style={{ verticalAlign: '-4px' }} /> Deine neue PIN ist gespeichert</div>}
       <div style={{ fontSize: 26, color: '#334155' }} data-term-status>
         {info.da_seit ? `Eingestempelt seit ${info.da_seit}${info.da_objekt ? ` (${info.da_objekt})` : ''}` : 'Nicht eingestempelt'}
       </div>
@@ -386,8 +393,25 @@ export default function Terminal() {
     setBusy(true); setFehler(null);
     try {
       const r = await rufe('/terminal/pin', { methode: 'POST', token, body: { employee_id: ma.employee_id, pin } });
-      setInfo(r); setSeite('knopf');
+      setInfo(r); setSeite(r.pin_wechsel ? 'pinneu1' : 'knopf');
     } catch (e) { if (!netzFehler(e)) setFehler(e.message); }
+    setBusy(false);
+  };
+
+  // Start-PIN -> eigene PIN festlegen (zweimal), dann wie gewohnt Kommen/Gehen
+  const neuErste = (pin) => {
+    if (LEICHT.has(pin)) { setFehler('Zu leicht zu erraten (z. B. 1234, 0000, gleiche Ziffern) – bitte eine andere'); return; }
+    setFehler(null); setInfo((x) => ({ ...x, neu1: pin })); setSeite('pinneu2');
+  };
+  const neuZweite = async (pin) => {
+    if (pin !== info.neu1) { setFehler('Nicht gleich – bitte die neue PIN noch einmal von vorn'); setSeite('pinneu1'); return; }
+    setBusy(true); setFehler(null);
+    try {
+      const r = await rufe('/terminal/pin-neu', { methode: 'POST', token, body: { wechsel_schein: info.wechsel_schein, pin: info.neu1, pin2: pin } });
+      setInfo({ ...r, pin_neu_ok: true }); setSeite('knopf');
+    } catch (e) {
+      if (!netzFehler(e)) { setFehler(e.message); if (e.status === 401) setTimeout(zumStart, 3000); else setSeite('pinneu1'); }
+    }
     setBusy(false);
   };
 
@@ -419,6 +443,10 @@ export default function Terminal() {
       {seite === 'start' && <StartSeite start={start} onWahl={wahl} onSuche={() => setSeite('suche')} />}
       {seite === 'suche' && <SucheSeite token={token} onWahl={wahl} onZurueck={zumStart} onNetz={setOnline} />}
       {seite === 'pin' && ma && <PinSeite ma={ma} fehler={fehler} busy={busy} onPin={pinPruefen} onZurueck={zumStart} />}
+      {seite === 'pinneu1' && ma && <PinSeite key="neu1" ma={ma} fehler={fehler} busy={busy} onPin={neuErste} onZurueck={zumStart} titel="Neue eigene PIN"
+        hinweis="Das war deine Start-PIN. Lege jetzt deine eigene 4-stellige PIN fest (nicht 1234, 0000 oder gleiche Ziffern)." />}
+      {seite === 'pinneu2' && ma && <PinSeite key="neu2" ma={ma} fehler={fehler} busy={busy} onPin={neuZweite} onZurueck={zumStart} titel="Neue PIN wiederholen"
+        hinweis="Bitte die neue PIN noch einmal eingeben." />}
       {seite === 'knopf' && info && <KnopfSeite info={info} fehler={fehler} busy={busy} onStempeln={stempeln} onZurueck={zumStart} />}
       {seite === 'fertig' && ergebnis && <FertigSeite r={ergebnis} onWeiter={zumStart} />}
       {!online && <KeinWlan />}
