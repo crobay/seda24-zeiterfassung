@@ -11,6 +11,20 @@ import { Check, Wifi, WifiOff, X, Delete, LogIn, LogOut, UserRound, Lock } from 
 const KEY = 'terminal_token';
 const WS_KEY = 'terminal_warteschlange';   // gespeicherte Stempel (ohne Netz), bis der Server sie bestaetigt
 const CACHE_KEY = 'terminal_start';        // letzte Namensliste + Server-Schluessel + Uhr-Versatz (auch nach Neustart ohne Netz)
+// Letzter bekannter Stempel je MA an diesem Tablet (nur intern, nie angezeigt): ohne Netz kein Gehen vor einem Kommen
+// (Drazen 01.12.2026 20:53). Gilt 16 Std. (wie der Server: "hier eingestempelt").
+const ZULETZT_KEY = 'terminal_zuletzt';
+const ZULETZT_MS = 16 * 3600 * 1000;
+const zuletztAlle = () => {
+  const m = lies(ZULETZT_KEY, {});
+  return Object.fromEntries(Object.entries(m).filter(([, v]) => v && Date.now() - v.ts < ZULETZT_MS));
+};
+const zuletztSetzen = (eid, aktion) => {
+  const m = zuletztAlle();
+  if (aktion) m[eid] = { aktion, ts: Date.now() }; else delete m[eid];
+  localStorage.setItem(ZULETZT_KEY, JSON.stringify(m));
+};
+const zuletzt = (eid) => zuletztAlle()[eid] || null;
 const NAVY = '#163d5c';
 const GOLD = '#F9B233';
 const GRUEN = '#15803d';
@@ -136,7 +150,7 @@ function StartSeite({ start, onWahl, online, meldungen }) {
       {meldungen.map((m) => (
         <div key={m.id} data-term-nachgereicht={m.ok ? 'ok' : 'abgelehnt'} style={{ background: m.ok ? GRUEN : ROT, color: 'white', borderRadius: 16, padding: '12px 20px', marginBottom: 12, fontSize: 22, fontWeight: 700 }}>
           {m.ok ? '✓ Ein gespeicherter Stempel ist am Server angekommen'
-            : `✗ ${m.name}: gespeicherter Stempel NICHT gebucht (${m.grund}) – die Objektleitung ist informiert`}
+            : `✗ ${m.name}: Nicht gebucht – bitte Rosi oder Drazen melden`}
         </div>))}
       <div style={{ fontSize: 30, fontWeight: 700, marginBottom: 18, color: NAVY }}>{kacheln.length ? 'Bitte auf dein Kürzel tippen' : 'Heute ist hier niemand eingeplant'}</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 18 }}>
@@ -194,8 +208,8 @@ function Stempelknopf({ aktion, busy, onStempeln }) {
   );
 }
 
-// Erst nach richtiger PIN: eigene Schicht heute + eigenes Kommen/Gehen heute. Ohne Netz kennt das Tablet den Stand nicht
-// (Startseite ohne Status) -> beide Knoepfe; der Server prueft den gespeicherten Stempel beim Nachreichen.
+// Erst nach richtiger PIN: eigene Schicht heute + eigenes Kommen/Gehen heute. Immer nur EIN Knopf: Gehen nur nach einem
+// Kommen (Drazen 01.12.2026 20:53). Ohne Netz entscheidet der letzte Stempel an diesem Tablet (terminal_zuletzt).
 function KnopfSeite({ info, fehler, busy, onStempeln, onZurueck }) {
   const kommen = info.aktion === 'kommen';
   const heute = info.heute || [];
@@ -212,11 +226,10 @@ function KnopfSeite({ info, fehler, busy, onStempeln, onZurueck }) {
             {heute.filter((h) => !h.startsWith('seit')).length ? ` · heute: ${heute.filter((h) => !h.startsWith('seit')).join(', ')}` : ''}
           </span>
         </div>)}
+      {info.offline && kommen && <div style={{ fontSize: 20, color: '#475569', maxWidth: 820 }} data-term-offline-nur-kommen>
+        Ohne Netz geht Gehen hier nur, wenn du heute an diesem Tablet Kommen gestempelt hast. Sonst bitte in deiner App stempeln.</div>}
       {info.offline
-        ? <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap', justifyContent: 'center' }}>
-            <Stempelknopf aktion="kommen" busy={busy} onStempeln={onStempeln} />
-            <Stempelknopf aktion="gehen" busy={busy} onStempeln={onStempeln} />
-          </div>
+        ? <Stempelknopf aktion={info.aktion} busy={busy} onStempeln={onStempeln} />
         : info.auto && kommen
           ? <div style={{ fontSize: 30, fontWeight: 700, color: NAVY, maxWidth: 800 }} data-term-auto>Du wirst hier automatisch gebucht – Stempeln ist nicht nötig.</div>
           : <Stempelknopf aktion={info.aktion} busy={busy} onStempeln={onStempeln} />}
@@ -386,9 +399,10 @@ export default function Terminal() {
       const neu = liste.filter((x) => fertig[x.id]).map((x) => ({ id: x.id, name: x.name, aktion: x.aktion, ok: fertig[x.id].status === 'gebucht',
         zeit: fertig[x.id].zeit, angekommen: fertig[x.id].angekommen, grund: fertig[x.id].grund }));
       wsSetzen((alt) => alt.filter((x) => !fertig[x.id]));
+      liste.filter((x) => fertig[x.id] && fertig[x.id].status === 'abgelehnt').forEach((x) => zuletztSetzen(x.employee_id, null));
       if (neu.length) {
         setMeldungen((m) => [...neu, ...m].slice(0, 6));
-        setTimeout(() => setMeldungen((m) => m.filter((x) => !neu.some((n) => n.id === x.id))), 120000);
+        neu.forEach((n) => setTimeout(() => setMeldungen((m) => m.filter((x) => x.id !== n.id)), n.ok ? 120000 : 1800000));   // rot 30 Min
       }
     } catch (e) {
       if (e instanceof KeinNetz) setOnline(false);
@@ -439,7 +453,8 @@ export default function Terminal() {
   const ohneNetz = (k, pin) => {   // PIN kann ohne Netz nicht geprueft werden -> der Server prueft sie beim Senden
     if (!start?.offline_schluessel) { setFehler('Kein Netz – dieses Tablet war noch nie verbunden. Bitte in der App stempeln.'); return; }
     pinRef.current = pin;
-    setInfo({ offline: true, name: k.name, vorname: k.name, aktion: null });
+    const z = zuletzt(k.employee_id);
+    setInfo({ offline: true, name: k.name, vorname: k.name, aktion: z && z.aktion === 'kommen' ? 'gehen' : 'kommen' });
     setSeite('knopf');
   };
 
@@ -456,6 +471,7 @@ export default function Terminal() {
     try {
       const r = await rufe('/terminal/pin', { methode: 'POST', token, body: { employee_id: ma.employee_id, pin } });
       pinRef.current = pin;
+      if (!r.pin_wechsel) zuletztSetzen(ma.employee_id, r.aktion === 'gehen' ? 'kommen' : null);
       setInfo(r); setSeite(r.pin_wechsel ? 'pinneu1' : 'knopf');
     } catch (e) { if (netzFehler(e)) ohneNetz(ma, pin); else setFehler(e.message); }
     setBusy(false);
@@ -471,6 +487,7 @@ export default function Terminal() {
     setBusy(true); setFehler(null);
     try {
       const r = await rufe('/terminal/pin-neu', { methode: 'POST', token, body: { wechsel_schein: info.wechsel_schein, pin: info.neu1, pin2: pin } });
+      zuletztSetzen(ma.employee_id, r.aktion === 'gehen' ? 'kommen' : null);
       setInfo({ ...r, pin_neu_ok: true }); setSeite('knopf');
     } catch (e) {
       if (netzFehler(e)) ohneNetz(ma, pinRef.current);   // neue PIN nicht gespeichert -> mit der Start-PIN speichern
@@ -484,6 +501,7 @@ export default function Terminal() {
     const pin = await pinVerschluesseln(start.offline_schluessel, pinRef.current, id, ma.employee_id);
     const x = { id, employee_id: ma.employee_id, name: ma.name, aktion, zeit: jetzt.toISOString(), gespeichert: jetzt.toISOString(), pin };
     wsSetzen((alt) => (alt.some((a) => a.id === id) ? alt : [...alt, x]));
+    zuletztSetzen(ma.employee_id, aktion);
     pinRef.current = null;
     setErgebnis({ gespeichert: true, aktion, zeit: hm(jetzt), name: ma.name, vorname: ma.name }); setSeite('fertig');
   };
@@ -496,6 +514,7 @@ export default function Terminal() {
       else {
         try {
           const r = await rufe('/terminal/stempeln', { methode: 'POST', token, body: { schein: info.schein, aktion, id } });
+          zuletztSetzen(ma.employee_id, aktion);
           pinRef.current = null;
           setErgebnis({ ...r, name: r.name || info.name, vorname: r.vorname || info.vorname }); setSeite('fertig'); laden();
         } catch (e) {

@@ -128,6 +128,8 @@ async def _buchen(db, request, g, ma, eid, aktion, stempel_id=None, zeit=None, g
         raise HTTPException(409, f"Du bist hier schon eingestempelt seit {st['check_in']:%H:%M}")
     if aktion == "gehen" and not st:
         raise HTTPException(409, "Du bist nicht eingestempelt")
+    if aktion == "gehen" and zeit and st["check_in"] > zeit:   # Gehen vor Kommen (Drazen 01.12.2026 20:53): nie buchen
+        raise HTTPException(409, f"Gehen {zeit:%H:%M} liegt vor dem Kommen {st['check_in']:%H:%M}")
     if aktion == "kommen" and tm.ist_auto(db, eid, g["object_id"]):
         raise HTTPException(409, "Du wirst hier automatisch gebucht – Stempeln ist nicht nötig")
 
@@ -180,6 +182,19 @@ async def stempeln(data: dict, request: Request, g=Depends(_geraet), db: Session
     return await _buchen(db, request, g, _ma(db, g, eid), eid, data.get("aktion"), stempel_id=sid)
 
 
+def _db_regel(x):
+    """Ablehnung durch eine DB-Regel (Monatssperre SD423, Gehen vor Kommen SD400) -> Klartext, sonst None."""
+    from sqlalchemy.exc import DBAPIError
+    s = str(x)
+    if not isinstance(x, DBAPIError) and "ZEITPRUEFUNG:" not in s and "MONATSSPERRE:" not in s:
+        return None
+    code = getattr(getattr(x, "orig", None), "pgcode", None)
+    for marke in ("ZEITPRUEFUNG:", "MONATSSPERRE:"):
+        if marke in s:
+            return s[s.find(marke) + len(marke):].split("\n")[0].strip()
+    return {"SD400": "Gehen liegt vor Kommen", "SD423": "Monat ist abgeschlossen"}.get(code)
+
+
 def _melden_abgelehnt(g, name, aktion, zeit, grund):
     from app.services.telegram_bot import notify_admin
     try:
@@ -212,7 +227,8 @@ async def nachreichen(data: dict, request: Request, g=Depends(_geraet), db: Sess
         except (TypeError, ValueError):
             continue
         ma = tm.mitarbeiter(db, g, eid)
-        name = f"{ma['first_name']} {ma['last_name']}" if ma else f"MA {eid}"
+        kz = tm.kurzname(db, g, eid) if ma else "?"
+        name = f"{kz} ({ma['first_name']} {ma['last_name']})" if ma else f"MA {eid}"   # nur fuer Telegram an Admin
         try:
             jetzt = datetime.now()
             if aktion not in ("kommen", "gehen") or not ma:
@@ -233,22 +249,21 @@ async def nachreichen(data: dict, request: Request, g=Depends(_geraet), db: Sess
                 raise HTTPException(403, "an dem Tag hier nicht im Dienstplan")
             r = await _buchen(db, request, g, ma, eid, aktion, stempel_id=sid, zeit=zeit, gespeichert=gespeichert)
             aus.append({"id": sid, "status": "gebucht", "zeit": r["zeit"], "angekommen": r["angekommen"], "aktion": aktion})
-        except HTTPException as x:
+        except Exception as x:
             db.rollback()
-            if x.status_code >= 500:   # Server-Fehler: nicht ablehnen, das Tablet versucht es wieder
-                logger.error(f"Terminal nachreichen {sid}: {x.detail}")
+            # Endgueltig abgelehnt: 4xx oder eine DB-Regel (Gehen vor Kommen, Monatssperre) - nicht endlos wiederholen
+            # (Drazen 01.12.2026 20:53). Nur echte Server-Fehler -> "spaeter", das Tablet versucht es wieder.
+            regel = _db_regel(x) or (_db_regel(x.detail) if isinstance(x, HTTPException) else None)
+            if not regel and not (isinstance(x, HTTPException) and x.status_code < 500):
+                logger.error(f"Terminal nachreichen {sid}: {getattr(x, 'detail', x)}")
                 aus.append({"id": sid, "status": "spaeter"})
                 continue
-            grund = str(x.detail)
+            grund = regel or str(x.detail)
             tm.stempel_merken(db, sid, g, eid, aktion if aktion in ("kommen", "gehen") else "?", zeit, gespeichert,
                               "abgelehnt", grund=grund)
             db.commit()
             _melden_abgelehnt(g, name, aktion, zeit, grund)
             aus.append({"id": sid, "status": "abgelehnt", "zeit": f"{zeit:%H:%M}", "grund": grund, "aktion": aktion})
-        except Exception as x:
-            db.rollback()
-            logger.error(f"Terminal nachreichen {sid}: {x}")
-            aus.append({"id": sid, "status": "spaeter"})
     return {"ergebnisse": aus}
 
 

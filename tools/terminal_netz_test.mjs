@@ -95,7 +95,7 @@ try {
   await shot('02_kein_netz_start');
   await waehlen();
   await tab.waitForSelector('[data-term-knopf="gehen"]', { timeout: 5000 });
-  ok('ohne Netz: KOMMEN + GEHEN mit Hinweis (Stand unbekannt)', await tab.isVisible('[data-term-knopf-offline]') && await tab.isVisible('[data-term-knopf="kommen"]'));
+  ok('ohne Netz: nur GEHEN (Tablet weiss: zuletzt Kommen), mit Hinweis', await tab.isVisible('[data-term-knopf-offline]') && await tab.locator('[data-term-knopf="kommen"]').count() === 0);
   const tGehen = new Date();
   await tab.click('[data-term-knopf="gehen"]');
   await tab.waitForSelector('[data-term-gespeichert]');
@@ -156,20 +156,41 @@ try {
   await tab.waitForSelector('[data-term-netz="weg"]', { timeout: 20000 });
   await tab.click(kachel); for (const z of '1357') await tab.click(`[data-term-taste="${z}"]`);
   await tab.waitForSelector('[data-term-knopf="kommen"]');
+  ok('ohne Netz nach Gehen: nur KOMMEN (kein Gehen vor einem Kommen)', await tab.locator('[data-term-knopf="gehen"]').count() === 0);
+  ok('Hinweis "Gehen ohne Netz nur nach Kommen an diesem Tablet"', await tab.isVisible('[data-term-offline-nur-kommen]'));
   await tab.click('[data-term-knopf="kommen"]');
   await tab.waitForSelector('[data-term-gespeichert]');
   await tab.click('[data-term-fertig]');
   await ctx.setOffline(false);
   await tab.waitForSelector('[data-term-nachgereicht="abgelehnt"]', { timeout: 25000 });
-  ok('rot "NICHT gebucht (PIN falsch) – Objektleitung informiert"', (await tab.textContent('[data-term-nachgereicht="abgelehnt"]')).includes('PIN falsch'));
-  ok('nichts gebucht', entries().length === 2);
+  ok('rot "TIE: Nicht gebucht – bitte Rosi oder Drazen melden"', (await tab.textContent('[data-term-nachgereicht="abgelehnt"]')).includes('TIE: Nicht gebucht – bitte Rosi oder Drazen melden'));
+  ok('nichts gebucht, Grund gespeichert', entries().length === 2 && sql(`SELECT grund FROM terminal_stempel WHERE geraet_id > ${START_G} AND status = 'abgelehnt' ORDER BY eingang DESC LIMIT 1`) === 'PIN falsch');
   await shot('05_abgelehnt');
+
+  console.log('7b) Gehen vor Kommen (Server lehnt ab) -> abgelehnt, nicht endlos wiederholen');
+  const an0 = await api('POST', '/time-entries/check-in', { object_id: 25 }, MA_TOKEN);
+  ok('Kommen (App) jetzt', an0.status === 200, `${an0.status}`);
+  const { publicEncrypt, constants, randomUUID } = await import('crypto');
+  const st0 = await api('GET', '/terminal/start', null, null, { 'X-Terminal-Token': T });
+  const sid = randomUUID(); const vor = new Date(Date.now() - 90000);
+  const pinEnc = publicEncrypt({ key: Buffer.from(st0.data.offline_schluessel, 'base64'), format: 'der', type: 'spki', padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+    Buffer.from(JSON.stringify({ pin: PIN, id: sid, e: Number(EMP) }))).toString('base64');
+  const st = { id: sid, employee_id: Number(EMP), aktion: 'gehen', zeit: vor.toISOString(), gespeichert: vor.toISOString(), pin: pinEnc };   // wie das Tablet (UTC)
+  const r1 = await api('POST', '/terminal/nachreichen', { stempel: [st] }, null, { 'X-Terminal-Token': T });
+  const x1 = r1.data?.ergebnisse?.[0] || {};
+  ok('Gehen 90 s vor dem Kommen -> "abgelehnt" (nicht "spaeter")', x1.status === 'abgelehnt' && /liegt vor dem Kommen/.test(x1.grund), JSON.stringify(x1));
+  const r2 = await api('POST', '/terminal/nachreichen', { stempel: [st] }, null, { 'X-Terminal-Token': T });
+  ok('nochmal gesendet: bleibt abgelehnt, keine zweite Meldung', r2.data.ergebnisse[0].status === 'abgelehnt' && sql(`SELECT count(*) FROM terminal_stempel WHERE stempel_id = '${sid}'`) === '1');
+  ok('Buchung bleibt offen (Gehen nicht gebucht)', sql(`SELECT count(*) FROM time_entries WHERE employee_id = ${EMP} AND id > ${START_ID} AND check_out IS NULL`) === '1');
+  await api('POST', '/time-entries/check-out', {}, MA_TOKEN);
 
   console.log('8) Fallback: eigene App, Terminal am Objekt angemeldet');
   const an = await api('POST', '/time-entries/check-in', { object_id: 25 }, MA_TOKEN);
   ok('Kommen in der App geht', an.status === 200, `${an.status}`);
   const aus = await api('POST', '/time-entries/check-out', {}, MA_TOKEN);
   ok('Gehen in der App geht', aus.status === 200, `${aus.status}`);
+  const aus2 = await api('POST', '/time-entries/check-out', {}, MA_TOKEN);
+  ok('App: Gehen ohne Kommen abgelehnt (4xx, kein Endlos-Wiederholen)', aus2.status === 400, `${aus2.status} ${aus2.data?.detail}`);
   ok('keine JS-Fehler', jsFehler.length === 0, jsFehler.slice(0, 3).join(' | '));
 } catch (x) {
   ok('Ablauf', false, x.message.split('\n')[0]);
