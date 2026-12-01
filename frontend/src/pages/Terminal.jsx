@@ -85,11 +85,60 @@ function useWakeLock() {
   }, []);
 }
 
+// Seite fest (Drazen 01.12.2026 21:30: am Tablet versehentlich vergroessert/verschoben): kein Pinch-/Doppeltipp-Zoom,
+// kein Verschieben/Ueberscrollen, Seite fuellt genau den Bildschirm. Gilt fuer alle Terminal-Ansichten und wird beim
+// Verlassen der Terminal-Seite zurueckgesetzt (die Mitarbeiter-App bleibt zoombar).
+const VIEWPORT_FEST = 'width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover';
+const FEST_CSS = `
+html, body, #root { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; touch-action: manipulation; }
+[data-terminal], [data-terminal] * { touch-action: manipulation; }
+[data-terminal] { overscroll-behavior: none; }
+.term-raster { --w: min(280px, calc((100vw - 56px - 3 * 28px) / 4)); display: flex; flex-wrap: wrap; justify-content: center;
+  align-content: center; gap: 28px; max-width: calc(4 * var(--w) + 3 * 28px); margin: auto; }
+.term-kachel { width: var(--w); height: calc(var(--w) * 0.64); font-size: calc(var(--w) * min(0.3, 0.92 / var(--z, 3)));
+  background: #ffffff; border: 1px solid #e2e8f0; border-radius: 28px; box-shadow: 0 8px 22px rgba(22, 61, 92, 0.10), 0 1px 3px rgba(22, 61, 92, 0.08);
+  color: #2d5277; font-weight: 800; letter-spacing: 0.06em; line-height: 1; padding: 0; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease; }
+.term-kachel:active, .term-kachel[data-gedrueckt] { transform: scale(0.95); background: #e6eef6; box-shadow: 0 2px 6px rgba(22, 61, 92, 0.12); }
+@media (orientation: portrait) { .term-kachel { height: calc(var(--w) * 0.95); } }
+.term-logo { height: 76px; }
+@media (orientation: portrait) { .term-logo { height: 58px; } }
+`;
+function useZoomSperre() {
+  useEffect(() => {
+    let meta = document.querySelector('meta[name="viewport"]');
+    const neu = !meta;
+    if (neu) { meta = document.createElement('meta'); meta.name = 'viewport'; document.head.appendChild(meta); }
+    const alt = meta.getAttribute('content');
+    meta.setAttribute('content', VIEWPORT_FEST);
+    const st = document.createElement('style');
+    st.setAttribute('data-term-fest', '');
+    st.textContent = FEST_CSS;
+    document.head.appendChild(st);
+    const halt = (e) => e.preventDefault();
+    const mehrfinger = (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); };
+    const strgRad = (e) => { if (e.ctrlKey) e.preventDefault(); };
+    const opt = { passive: false };
+    ['gesturestart', 'gesturechange', 'gestureend', 'dblclick'].forEach((t) => document.addEventListener(t, halt, opt));
+    document.addEventListener('touchmove', mehrfinger, opt);
+    document.addEventListener('touchstart', mehrfinger, opt);
+    document.addEventListener('wheel', strgRad, opt);
+    return () => {
+      if (neu) meta.remove(); else meta.setAttribute('content', alt);
+      st.remove();
+      ['gesturestart', 'gesturechange', 'gestureend', 'dblclick'].forEach((t) => document.removeEventListener(t, halt, opt));
+      document.removeEventListener('touchmove', mehrfinger, opt);
+      document.removeEventListener('touchstart', mehrfinger, opt);
+      document.removeEventListener('wheel', strgRad, opt);
+    };
+  }, []);
+}
+
 const S = {
-  seite: { position: 'fixed', inset: 0, background: '#eef2f6', fontFamily: "'Segoe UI', Roboto, Arial, sans-serif", color: '#0f172a', display: 'flex', flexDirection: 'column', userSelect: 'none', WebkitUserSelect: 'none', overflow: 'hidden' },
-  kopf: { background: NAVY, color: 'white', display: 'flex', alignItems: 'center', gap: 24, padding: '12px 28px', flex: 'none' },
-  inhalt: { flex: 1, overflowY: 'auto', padding: '24px 28px' },
-  kachel: { background: 'white', borderRadius: 20, border: '3px solid #cbd5e1', padding: '18px 20px', minHeight: 120, textAlign: 'left', cursor: 'pointer', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', boxShadow: '0 2px 6px rgba(0,0,0,0.06)' },
+  seite: { position: 'fixed', inset: 0, background: '#eef2f6', fontFamily: "'Segoe UI', Roboto, Arial, sans-serif", color: '#0f172a', display: 'flex', flexDirection: 'column', userSelect: 'none', WebkitUserSelect: 'none', overflow: 'hidden', touchAction: 'manipulation', overscrollBehavior: 'none' },
+  kopf: { background: NAVY, color: 'white', display: 'flex', alignItems: 'center', gap: 28, padding: '14px 32px', flex: 'none' },
+  inhalt: { flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'none', padding: '24px 28px' },
   knopfGross: (farbe) => ({ background: farbe, color: 'white', border: 'none', borderRadius: 28, fontSize: 56, fontWeight: 800, padding: '0 40px', minHeight: 200, minWidth: 480, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 24, cursor: 'pointer', boxShadow: '0 6px 16px rgba(0,0,0,0.18)' }),
   zweit: { background: 'white', color: NAVY, border: `3px solid ${NAVY}`, borderRadius: 18, fontSize: 26, fontWeight: 700, minHeight: 72, padding: '0 28px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 12 },
   taste: { background: 'white', border: '3px solid #cbd5e1', borderRadius: 20, fontSize: 44, fontWeight: 700, color: NAVY, height: 96, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' },
@@ -113,7 +162,7 @@ function Kopf({ start, versatz, onLangDruck, online = true, wartend = 0 }) {
   const los = () => clearTimeout(t.current);
   return (
     <header style={S.kopf}>
-      <img src="/brand/seda24/logo-seda24-weiss.svg" alt="SEDA24" style={{ height: 46 }} draggable={false}
+      <img src="/brand/seda24/logo-seda24-weiss.svg" alt="SEDA24" className="term-logo" style={{ flex: 'none' }} draggable={false}
         onPointerDown={drueck} onPointerUp={los} onPointerLeave={los} onContextMenu={(e) => e.preventDefault()} data-term-logo />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 28, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} data-term-objekt>{start?.objekt || 'Terminal'}</div>
@@ -131,10 +180,15 @@ function Kopf({ start, versatz, onLangDruck, online = true, wartend = 0 }) {
 
 // Datenschutz (Drazen 01.12.2026 20:07): das Tablet ist fuer jeden im Raum lesbar -> nur das Kuerzel (Drazens Schema:
 // Helene Martin = HMN), keine Schicht, keine Stempelzeiten, kein Haken/Status. Die eigenen Daten erst nach der richtigen PIN.
+// Moderne Karte, Kuerzel gross in SEDA-Blau, beim Antippen kurz eingedrueckt (Drazen 01.12.2026 21:32)
 function Kachel({ k, onClick }) {
+  const [gedrueckt, setGedrueckt] = useState(false);
+  const los = () => setGedrueckt(false);
   return (
-    <button type="button" style={{ ...S.kachel, borderColor: '#cbd5e1', textAlign: 'center', justifyContent: 'center' }} onClick={() => onClick(k)} data-term-kachel={k.name} data-term-ma={k.employee_id}>
-      <div style={{ fontSize: 64, fontWeight: 800, color: NAVY, lineHeight: 1.1, letterSpacing: 6 }}>{k.name}</div>
+    <button type="button" className="term-kachel" data-gedrueckt={gedrueckt ? '' : undefined} style={{ '--z': Math.max(3, k.name.length) }}
+      onPointerDown={() => setGedrueckt(true)} onPointerUp={los} onPointerLeave={los} onPointerCancel={los}
+      onClick={() => setTimeout(() => onClick(k), 120)} data-term-kachel={k.name} data-term-ma={k.employee_id}>
+      {k.name}
     </button>
   );
 }
@@ -144,7 +198,7 @@ function Kachel({ k, onClick }) {
 function StartSeite({ start, onWahl, online, meldungen }) {
   const kacheln = start?.kacheln || [];
   return (
-    <div style={S.inhalt} data-term-start>
+    <div style={{ ...S.inhalt, display: 'flex', flexDirection: 'column', overflowY: 'hidden', paddingBottom: 12 }} data-term-start>
       {!online && <div role="status" data-term-offline style={{ background: ROT, color: 'white', borderRadius: 16, padding: '14px 20px', marginBottom: 18, fontSize: 24, fontWeight: 700, display: 'flex', gap: 14, alignItems: 'center' }}>
         <WifiOff size={30} />Kein Netz – Stempeln geht trotzdem: wird auf dem Tablet gespeichert und gesendet, sobald Netz da ist.</div>}
       {meldungen.map((m) => (
@@ -152,11 +206,14 @@ function StartSeite({ start, onWahl, online, meldungen }) {
           {m.ok ? '✓ Ein gespeicherter Stempel ist am Server angekommen'
             : `✗ ${m.name}: Nicht gebucht – bitte Rosi oder Drazen melden`}
         </div>))}
-      <div style={{ fontSize: 30, fontWeight: 700, marginBottom: 18, color: NAVY }}>{kacheln.length ? 'Bitte auf dein Kürzel tippen' : 'Heute ist hier niemand eingeplant'}</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 18 }}>
-        {kacheln.map((k) => <Kachel key={k.employee_id} k={k} onClick={onWahl} />)}
+      <div style={{ fontSize: 30, fontWeight: 700, color: NAVY, flex: 'none' }} data-term-titel>{kacheln.length ? 'Bitte auf dein Kürzel tippen*' : 'Heute ist hier niemand eingeplant*'}</div>
+      {/* Raster horizontal + vertikal zentriert, 4 pro Reihe, letzte Reihe mittig (Drazen 01.12.2026 21:30) */}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflowY: 'auto', overscrollBehavior: 'none', padding: '16px 0' }} data-term-raster-bereich>
+        <div className="term-raster" data-term-raster>
+          {kacheln.map((k) => <Kachel key={k.employee_id} k={k} onClick={onWahl} />)}
+        </div>
       </div>
-      <div style={{ fontSize: 20, color: '#475569', marginTop: 24 }} data-term-hinweis>Dein Kürzel fehlt? Bitte Rosi oder Drazen anrufen – sie tragen dich im Dienstplan ein, dann erscheinst du hier. Dein Kürzel steht in der App unter Mehr › Meine Stempeluhr-PIN.</div>
+      <div style={{ fontSize: 13, color: '#94a3b8', flex: 'none', lineHeight: 1.35, textAlign: 'right', alignSelf: 'flex-end', maxWidth: 640 }} data-term-hinweis>* Dein Kürzel fehlt? Bitte Rosi oder Drazen anrufen – sie tragen dich im Dienstplan ein, dann erscheinst du hier. Dein Kürzel steht in der App unter Mehr › Meine Stempeluhr-PIN.</div>
     </div>
   );
 }
@@ -375,6 +432,7 @@ export default function Terminal() {
   const pinRef = useRef(null);       // PIN nur bis zum Knopfdruck im Speicher (fuer einen evtl. gespeicherten Stempel)
   const sendet = useRef(false);
   useWakeLock();
+  useZoomSperre();
 
   useEffect(() => {  // Terminal-Manifest (Querformat, Vollbild) + Titel
     document.title = 'SEDA24 Terminal';
