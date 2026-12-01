@@ -93,13 +93,20 @@ const FEST_CSS = `
 html, body, #root { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; touch-action: manipulation; }
 [data-terminal], [data-terminal] * { touch-action: manipulation; }
 [data-terminal] { overscroll-behavior: none; }
-.term-raster { --w: min(280px, calc((100vw - 56px - 3 * 28px) / 4)); display: flex; flex-wrap: wrap; justify-content: center;
+.term-raster { --w: min(280px, calc((100vw - 56px - 32px - 3 * 28px) / 4)); display: flex; flex-wrap: wrap; justify-content: center;
   align-content: center; gap: 28px; max-width: calc(4 * var(--w) + 3 * 28px); margin: auto; }
-.term-kachel { width: var(--w); height: calc(var(--w) * 0.64); font-size: calc(var(--w) * min(0.3, 0.92 / var(--z, 3)));
+.term-kachel { width: var(--w); height: calc(var(--w) * 0.64); font-size: calc(var(--w) * min(0.27, 0.86 / var(--z, 3)));
   background: #ffffff; border: 1px solid #e2e8f0; border-radius: 28px; box-shadow: 0 8px 22px rgba(22, 61, 92, 0.10), 0 1px 3px rgba(22, 61, 92, 0.08);
   color: #2d5277; font-weight: 800; letter-spacing: 0.06em; line-height: 1; padding: 0; cursor: pointer;
   display: flex; align-items: center; justify-content: center; -webkit-tap-highlight-color: transparent;
   transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease; }
+.term-kachel { position: relative; }
+/* Eingestempelt: kraeftiger blauer Rand + hellblaues Leuchten + Haekchen-Kreis oben rechts (Form + Farbe, kein Gruen:
+   Drazen farbenblind, 01.12.2026 21:4x) */
+.term-kachel[data-term-da] { border: 4px solid #2d5277; box-shadow: 0 0 0 7px rgba(96, 165, 250, 0.45), 0 0 14px 4px rgba(96, 165, 250, 0.40); }
+.term-kachel[data-term-da]::after { content: '\\2713'; position: absolute; top: 9px; right: 9px; width: 28px; height: 28px; border-radius: 50%;
+  background: #2d5277; color: #ffffff; font-size: 18px; line-height: 28px; font-weight: 800; letter-spacing: 0; text-align: center;
+  box-shadow: 0 0 0 3px #ffffff, 0 0 0 5px rgba(96, 165, 250, 0.6); }
 .term-kachel:active, .term-kachel[data-gedrueckt] { transform: scale(0.95); background: #e6eef6; box-shadow: 0 2px 6px rgba(22, 61, 92, 0.12); }
 @media (orientation: portrait) { .term-kachel { height: calc(var(--w) * 0.95); } }
 .term-logo { height: 76px; }
@@ -180,12 +187,14 @@ function Kopf({ start, versatz, onLangDruck, online = true, wartend = 0 }) {
 
 // Datenschutz (Drazen 01.12.2026 20:07): das Tablet ist fuer jeden im Raum lesbar -> nur das Kuerzel (Drazens Schema:
 // Helene Martin = HMN), keine Schicht, keine Stempelzeiten, kein Haken/Status. Die eigenen Daten erst nach der richtigen PIN.
-// Moderne Karte, Kuerzel gross in SEDA-Blau, beim Antippen kurz eingedrueckt (Drazen 01.12.2026 21:32)
+// Moderne Karte, Kuerzel gross in SEDA-Blau, beim Antippen kurz eingedrueckt (Drazen 01.12.2026 21:32).
+// Eingestempelt (k.da) = blauer Leuchtrand + Haekchen-Kreis, kein Text, keine Zeit (Drazen 21:41, kein Gruen).
 function Kachel({ k, onClick }) {
   const [gedrueckt, setGedrueckt] = useState(false);
   const los = () => setGedrueckt(false);
   return (
-    <button type="button" className="term-kachel" data-gedrueckt={gedrueckt ? '' : undefined} style={{ '--z': Math.max(3, k.name.length) }}
+    <button type="button" className="term-kachel" data-gedrueckt={gedrueckt ? '' : undefined} data-term-da={k.da ? '' : undefined}
+      aria-label={k.name} style={{ '--z': Math.max(3, k.name.replace('.', '').length + 0.4) }}
       onPointerDown={() => setGedrueckt(true)} onPointerUp={los} onPointerLeave={los} onPointerCancel={los}
       onClick={() => setTimeout(() => onClick(k), 120)} data-term-kachel={k.name} data-term-ma={k.employee_id}>
       {k.name}
@@ -208,7 +217,7 @@ function StartSeite({ start, onWahl, online, meldungen }) {
         </div>))}
       <div style={{ fontSize: 30, fontWeight: 700, color: NAVY, flex: 'none' }} data-term-titel>{kacheln.length ? 'Bitte auf dein Kürzel tippen*' : 'Heute ist hier niemand eingeplant*'}</div>
       {/* Raster horizontal + vertikal zentriert, 4 pro Reihe, letzte Reihe mittig (Drazen 01.12.2026 21:30) */}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflowY: 'auto', overscrollBehavior: 'none', padding: '16px 0' }} data-term-raster-bereich>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflowY: 'auto', overscrollBehavior: 'none', padding: '18px 16px' }} data-term-raster-bereich>
         <div className="term-raster" data-term-raster>
           {kacheln.map((k) => <Kachel key={k.employee_id} k={k} onClick={onWahl} />)}
         </div>
@@ -508,6 +517,12 @@ export default function Terminal() {
     return () => { clearTimeout(leerlauf.current); window.removeEventListener('pointerdown', neu); window.removeEventListener('keydown', neu); };
   }, [seite, zumStart]);
 
+  // Eingestempelt-Signal auch fuer Stempel, die dieses Tablet noch nicht senden konnte (letzter wartender Stempel je MA)
+  const mitWartenden = (liste) => (liste || []).map((k) => {
+    const l = ws.filter((x) => x.employee_id === k.employee_id).slice(-1)[0];
+    return l ? { ...k, da: l.aktion === 'kommen' } : k;
+  });
+
   const ohneNetz = (k, pin) => {   // PIN kann ohne Netz nicht geprueft werden -> der Server prueft sie beim Senden
     if (!start?.offline_schluessel) { setFehler('Kein Netz – dieses Tablet war noch nie verbunden. Bitte in der App stempeln.'); return; }
     pinRef.current = pin;
@@ -598,7 +613,7 @@ export default function Terminal() {
   return (
     <div style={S.seite} data-terminal>
       <Kopf start={start} versatz={versatz} online={online} wartend={ws.length} onLangDruck={() => setAbmelden(true)} />
-      {seite === 'start' && <StartSeite start={start} onWahl={wahl} online={online} meldungen={meldungen} />}
+      {seite === 'start' && <StartSeite start={start && { ...start, kacheln: mitWartenden(start.kacheln) }} onWahl={wahl} online={online} meldungen={meldungen} />}
       {seite === 'pin' && ma && <PinSeite ma={ma} fehler={fehler} busy={busy} onPin={pinPruefen} onZurueck={zumStart} />}
       {seite === 'pinneu1' && ma && <PinSeite key="neu1" ma={ma} fehler={fehler} busy={busy} onPin={neuErste} onZurueck={zumStart} titel="Neue eigene PIN"
         hinweis="Das war deine Start-PIN. Lege jetzt deine eigene 4-stellige PIN fest (nicht 1234, 0000 oder gleiche Ziffern)." />}

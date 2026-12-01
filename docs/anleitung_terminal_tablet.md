@@ -4,9 +4,10 @@
 
 **Was das Tablet zeigt:**
 - Nur wer **heute laut Dienstplan an Lidl Bie2** eingeteilt ist. Zusätzlich bleibt sichtbar, wer dort gerade eingestempelt ist, damit er ausstempeln kann.
-- **Datenschutz:** Auf der Startseite stehen **nur Kürzel**, groß (erster Buchstabe Vorname, erster und letzter Buchstabe Nachname: Helene Martin = **HMN**, Ruzica Sertic = RSC, Lara Hardt-Fabrizius = LHS). Keine Namen, keine Schichtzeiten, keine Stempelzeiten, kein Haken, wer da ist.
-  - Bei gleichen Kürzeln kommt der 2. Buchstabe des Vornamens dazu (HEMN / HAMN).
-  - Jeder sieht sein Kürzel in der App unter **Mehr › Meine Stempeluhr-PIN** („Dein Kürzel am Tablet: HMN“).
+- **Datenschutz:** Auf der Startseite stehen **nur Kürzel**, groß (erster Buchstabe Vorname, Punkt, erster und letzter Buchstabe Nachname: Helene Martin = **H.MN**, Ruzica Sertic = R.SC, Lara Hardt-Fabrizius = L.HS). Keine Namen, keine Schichtzeiten, keine Stempelzeiten.
+  - **Wer gerade hier eingestempelt ist**, hat auf seiner Karte einen kräftigen blauen Rand und oben rechts einen blauen Kreis mit Häkchen ✓ (Form + Farbe, ohne Text und ohne Uhrzeit). So sieht man bei Schichtbeginn, ob die Kollegin schon da ist, und jede sieht selbst, dass sie noch ausstempeln muss.
+  - Bei gleichen Kürzeln kommt der 2. Buchstabe des Vornamens dazu (HE.MN / HA.MN).
+  - Jeder sieht sein Kürzel in der App unter **Mehr › Meine Stempeluhr-PIN** („Dein Kürzel am Tablet: H.MN“).
   - Erst nach Tippen auf das Kürzel und der richtigen PIN sieht der Mitarbeiter **seine eigene** Schicht und sein Kommen/Gehen von heute. Nach dem Stempeln ist nach 5 Sekunden wieder die Startseite da.
 - Es gibt keine Namenssuche und keine Kürzel von anderen Objekten.
 - **Einspringer:** Rosi oder Drazen trägt ihn im Cockpit in den Dienstplan ein. Spätestens nach 15 Sekunden erscheint sein Kürzel auf dem Tablet, ohne Neustart.

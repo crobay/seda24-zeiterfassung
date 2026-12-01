@@ -45,7 +45,7 @@ const tablet = async (w, h) => {
   p.on('pageerror', (e) => jsFehler.push(e.message));
   return p;
 };
-const kachel = '[data-term-kachel="TIE"]';
+const kachel = '[data-term-kachel="T.IE"]';
 const ohneQuerscroll = (p) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 
 try {
@@ -86,20 +86,27 @@ try {
   await quer.waitForSelector(kachel, { timeout: 25000 });
   ok('Kachel erscheint ohne Neuladen', true, `${Math.round((Date.now() - t0) / 1000)} s`);
   // Datenschutz (Drazen 01.12.2026 20:07): Startseite nur Kuerzel - keine Namen, Schicht-/Stempelzeiten, kein Status
-  ok('Kachel nur Kuerzel "TIE" (kein Name, keine Schicht)', (await quer.textContent(kachel)).trim() === 'TIE');
+  ok('Kachel nur Kuerzel "TIE" (kein Name, keine Schicht)', (await quer.textContent(kachel)).trim() === 'T.IE');
   const sd = await api('GET', '/terminal/start', null, null, tk);
-  ok('Server schickt je Kachel nur employee_id + Kuerzel', sd.data.kacheln.every((k) => Object.keys(k).sort().join() === 'employee_id,name'), JSON.stringify(sd.data.kacheln[0]));
+  ok('Server schickt je Kachel nur employee_id + Kuerzel + da (true/false)', sd.data.kacheln.every((k) => Object.keys(k).sort().join() === 'da,employee_id,name' && typeof k.da === 'boolean'), JSON.stringify(sd.data.kacheln[0]));
+  ok('nicht eingestempelt: kein Signal', await quer.locator(`${kachel}[data-term-da]`).count() === 0);
   ok('Startseite ohne Uhrzeiten/Nachnamen (ausser Kopf-Uhr)', !/\d\d:\d\d|iPhone|da seit|✓/.test(await quer.textContent('[data-term-start]')));
   ok('quer: kein waagrechtes Scrollen', await ohneQuerscroll(quer));
   await quer.screenshot({ path: path.join(OUT, '02_quer_eingeplant.png') });
   await quer.click(kachel);
-  ok('PIN-Seite: nur Kuerzel', (await quer.textContent('[data-term-pin-name]')).trim() === 'TIE');
+  ok('PIN-Seite: nur Kuerzel', (await quer.textContent('[data-term-pin-name]')).trim() === 'T.IE');
   for (const z of PIN) await quer.click(`[data-term-taste="${z}"]`);
   await quer.waitForSelector('[data-term-knopf="kommen"]');
   ok('nach PIN: eigene Schicht sichtbar', (await quer.textContent('[data-term-eigen-schicht]')).includes('Deine Schicht heute: 00:05–23:55'));
   await quer.screenshot({ path: path.join(OUT, '02b_quer_nach_pin.png') });
   await quer.click('[data-term-knopf="kommen"]');
   await quer.waitForSelector('[data-term-fertig="kommen"]');
+  await quer.click('[data-term-fertig]');
+  await quer.waitForSelector(`${kachel}[data-term-da]`, { timeout: 20000 });
+  const sig = await quer.evaluate((sel) => { const el = document.querySelector(sel); const a = getComputedStyle(el, '::after');
+    return { rand: getComputedStyle(el).borderTopColor, haken: a.content, kreis: a.backgroundColor, text: el.textContent }; }, kachel);
+  ok('eingestempelt: blauer Rand + Haekchen-Kreis, kein Text/keine Zeit', sig.rand === 'rgb(45, 82, 119)' && sig.haken.includes('✓') && sig.kreis === 'rgb(45, 82, 119)' && sig.text.trim() === 'T.IE', JSON.stringify(sig));
+  await quer.screenshot({ path: path.join(OUT, '02c_quer_eingestempelt.png') });
   ok('KOMMEN gebucht', sql(`SELECT count(*) FROM time_entries WHERE employee_id = ${EMP} AND id > ${START_ID} AND object_id = 25 AND quelle = 'terminal' AND check_out IS NULL`) === '1');
 
   console.log('Plan geloescht, MA noch eingestempelt');
@@ -109,7 +116,7 @@ try {
   await hoch.evaluate((t) => localStorage.setItem('terminal_token', t), T);
   await hoch.goto(`${BASE}/terminal`);
   await hoch.waitForSelector(kachel, { timeout: 20000 });
-  ok('Kachel bleibt zum Gehen, ohne "da seit"/Haken', (await hoch.textContent(kachel)).trim() === 'TIE');
+  ok('Kachel bleibt zum Gehen, ohne "da seit"/Haken', (await hoch.textContent(kachel)).trim() === 'T.IE');
   ok('hoch: kein waagrechtes Scrollen', await ohneQuerscroll(hoch));
   await hoch.screenshot({ path: path.join(OUT, '03_hoch_da.png') });
   await hoch.click(kachel);
@@ -124,6 +131,8 @@ try {
   await hoch.waitForSelector('[data-term-start]');
   await hoch.waitForTimeout(500);
   ok('danach (ausgestempelt, nicht eingeplant): Kachel weg', await hoch.locator(kachel).count() === 0);
+  const st2 = await api('GET', '/terminal/start', null, null, tk);
+  ok('Server: ausgestempelt -> kein da', !st2.data.kacheln.some((k) => k.employee_id === Number(EMP) && k.da));
   await hoch.screenshot({ path: path.join(OUT, '05_hoch_niemand.png') });
   ok('keine JS-Fehler', jsFehler.length === 0, jsFehler.slice(0, 3).join(' | '));
 } catch (x) {

@@ -321,12 +321,15 @@ def status(db, employee_id):
 def start(db, g):
     """Kacheln: MA mit Dienst heute an diesem Objekt + MA, die gerade hier eingestempelt sind (Test-MA nur am Test-Objekt).
     Datenschutz (Drazen 01.12.2026 20:07): das Tablet haengt offen im Putzraum -> je Kachel nur Kennung + Kuerzel
-    ("HMN"), keine Schicht, keine Stempelzeiten, kein Status. Die eigenen Daten erst nach richtiger PIN (pin_info)."""
+    ("H.MN") + da (true/false, seit 21:41), keine Schicht, keine Stempelzeiten. Eigene Daten erst nach PIN (pin_info)."""
     rows = _personen(db, g)
     kurz = kuerzel_alle(db)
+    # Eingestempelt-Signal (Drazen 01.12.2026 21:41): nur true/false je Kuerzel = hier gerade eingestempelt, keine Zeit
+    da = {i for (i,) in db.execute(text("""SELECT DISTINCT employee_id FROM time_entries WHERE object_id = :o AND check_out IS NULL
+                                              AND check_in > now() - interval '16 hours'"""), {"o": g["object_id"]})}
     return {"objekt": g["objekt"], "object_id": g["object_id"], "terminal": g["name"],
             "jetzt": datetime.now().isoformat(timespec="seconds"),
-            "kacheln": [{"employee_id": r["id"], "name": kurz.get(r["id"]) or "?"} for r in rows]}
+            "kacheln": [{"employee_id": r["id"], "name": kurz.get(r["id"]) or "?", "da": r["id"] in da} for r in rows]}
 
 
 def _personen(db, g):
@@ -356,11 +359,12 @@ def _buchstaben(x):
 
 def _kuerzel_basis(vorname, nachname, lang=False):
     """Drazens Schema: 1. Buchstabe Vorname + 1. Buchstabe Nachname + letzter Buchstabe Nachname, gross
-    (Ruzica Sertic RSC, Helene Martin HMN, Lara Hardt-Fabrizius LHS). lang: bei Kollision 2. Buchstabe Vorname dazu."""
+    (Ruzica Sertic R.SC, Helene Martin H.MN, Lara Hardt-Fabrizius L.HS). lang: bei Kollision 2. Buchstabe Vorname dazu."""
     v, n = _buchstaben(vorname), _buchstaben(nachname)
     if not v or not n:
         return "".join(v[:2] + n[:1]).upper() or "?"
-    return ("".join(v[:2] if lang else v[:1]) + n[0] + (n[-1] if len(n) > 1 else "")).upper()
+    # Anzeige mit Punkt nach dem Vornamen-Teil: H.MN, L.HS, R.SC (Drazen 01.12.2026 21:41); Kollision HE.MN
+    return ("".join(v[:2] if lang else v[:1]) + "." + n[0] + (n[-1] if len(n) > 1 else "")).upper()
 
 
 def kuerzel_alle(db):

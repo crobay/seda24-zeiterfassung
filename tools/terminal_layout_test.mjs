@@ -13,7 +13,7 @@ const { chromium } = await import(path.join(BT, 'node_modules/playwright/index.m
 const [OUT] = process.argv.slice(2);
 fs.mkdirSync(OUT, { recursive: true });
 const BASE = 'https://dev.seda.de';
-const KZ = ['HMN', 'LHS', 'RSC', 'MSC', 'RRN', 'HEMN'];
+const KZ = ['H.MN', 'L.HS', 'R.SC', 'M.SC', 'R.RN', 'HE.MN'];
 let fehler = 0;
 const ok = (n, c, i = '') => { console.log(`  [${c ? 'OK ' : 'XX '}] ${n}${i ? ' - ' + i : ''}`); if (!c) fehler++; return c; };
 const browser = await chromium.launch();
@@ -27,7 +27,7 @@ try {
         userAgent: 'Mozilla/5.0 (Linux; Android 14; Lenovo TB-X606F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' });
       const p = await ctx.newPage();
       p.on('pageerror', (e) => js.push(e.message));
-      const kacheln = KZ.slice(0, n).map((name, i) => ({ employee_id: 900 + i, name }));
+      const kacheln = KZ.slice(0, n).map((name, i) => ({ employee_id: 900 + i, name, da: i % 2 === 1 }));   // jede 2. eingestempelt
       await p.route('**/api/v1/terminal/start**', (r) => r.fulfill({ headers: { 'x-seda24': '1' }, json: { objekt: 'Lidl Bie2', object_id: 20, terminal: 'Layout-Test', jetzt: new Date().toISOString().slice(0, 19), kacheln } }));
       await p.route('**/api/v1/terminal/pin', (r) => r.fulfill({ headers: { 'x-seda24': '1' }, json: { schein: 'x', gueltig_sek: 90, name: kacheln[0].name, vorname: kacheln[0].name, aktion: 'kommen', da_seit: null, da_objekt: null, auto: false, schicht: '12:55–16:25', heute: [] } }));
       await p.goto(`${BASE}/terminal`);
@@ -57,6 +57,15 @@ try {
       ok('Seite = Bildschirm (kein Scrollen waagrecht/senkrecht)', m.sw <= m.iw && m.sh <= m.ih, `${m.sw}x${m.sh} / ${m.iw}x${m.ih}`);
       const reihen = [...new Set(m.k.map((x) => Math.round(x.t)))];
       ok(`${n} Kacheln, max. 4 pro Reihe`, m.k.length === n && reihen.length === Math.ceil(n / 4) && m.k.filter((x) => Math.round(x.t) === reihen[0]).length === Math.min(n, 4));
+      const sig = await p.evaluate(() => [...document.querySelectorAll('[data-term-kachel]')].map((el) => ({ da: el.hasAttribute('data-term-da'),
+        rand: getComputedStyle(el).borderTopColor, haken: getComputedStyle(el, '::after').content })));
+      ok('Eingestempelt-Signal nur bei da: blauer Rand + Haekchen (kein Gruen)', sig.every((x, i) => x.da === (i % 2 === 1)
+        && (x.da ? x.rand === 'rgb(45, 82, 119)' && x.haken.includes('✓') : !x.haken.includes('✓'))), JSON.stringify(sig.slice(0, 2)));
+      ok('Haekchen ueberdeckt das Kuerzel nicht', await p.evaluate(() => [...document.querySelectorAll('[data-term-kachel][data-term-da]')].every((el) => {
+        const r = document.createRange(); r.selectNodeContents(el); const t = r.getBoundingClientRect(), k = el.getBoundingClientRect();
+        const a = getComputedStyle(el, '::after'); const links = k.right - parseFloat(a.right) - parseFloat(a.width), unten = k.top + parseFloat(a.top) + parseFloat(a.height);
+        return t.right <= links || t.top >= unten; })));
+      ok('Leuchtrand nicht abgeschnitten (Abstand zum Rand des Bereichs)', m.k.every((x) => x.l - m.bereich.l >= 10 && m.bereich.r - x.r >= 10), `${Math.round(m.k[0].l - m.bereich.l)} px`);
       ok('Kuerzel passt in die Karte (auch 4 Buchstaben)', await p.evaluate(() => [...document.querySelectorAll('[data-term-kachel]')].every((el) => el.scrollWidth <= el.clientWidth + 1)));
       ok('alle Kacheln gleich gross', m.k.every((x) => nah(x.w, m.k[0].w, 1) && nah(x.h, m.k[0].h, 1)), `${Math.round(m.k[0].w)}x${Math.round(m.k[0].h)}, Schrift ${Math.round(m.kfs)}px`);
       const links = Math.min(...m.k.map((x) => x.l)), rechts = Math.max(...m.k.map((x) => x.r));

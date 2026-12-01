@@ -73,7 +73,7 @@ try {
   await app.click('[data-menu-pin]');
   await app.waitForSelector('[data-pin-dialog-start]');
   ok('Mehr › Meine Stempeluhr-PIN zeigt dieselbe Start-PIN', (await app.textContent('[data-pin-dialog-start]')).includes(startPin));
-  ok('App: "Dein Kürzel am Tablet: TIE"', (await app.textContent('[data-pin-kuerzel]')).includes('Dein Kürzel am Tablet: TIE'));
+  ok('App: "Dein Kürzel am Tablet: T.IE"', (await app.textContent('[data-pin-kuerzel]')).includes('Dein Kürzel am Tablet: T.IE'));
   await app.screenshot({ path: path.join(OUT, '02_app_dialog_start_handy.png') });
   await app.click('[aria-label="Schließen"]');
 
@@ -103,7 +103,7 @@ try {
   await tab.goto(`${BASE}/terminal`);
   const tippe = async (pin) => { for (const z of pin) await tab.click(`[data-term-taste="${z}"]`); };
   const waehle = async () => {
-    await tab.click('[data-term-kachel="TIE"]'); await tab.waitForSelector('[data-term-pin-name]');
+    await tab.click('[data-term-kachel="T.IE"]'); await tab.waitForSelector('[data-term-pin-name]');
   };
   await tab.waitForSelector('[data-term-start]', { timeout: 20000 });
   await waehle();

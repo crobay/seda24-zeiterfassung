@@ -44,7 +44,7 @@ const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, d
   userAgent: 'Mozilla/5.0 (Linux; Android 14; TB311FU) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' });
 const tab = await ctx.newPage();
 tab.on('pageerror', (e) => jsFehler.push(e.message));
-const kachel = '[data-term-kachel="TIE"]';
+const kachel = '[data-term-kachel="T.IE"]';
 const shot = (n) => tab.screenshot({ path: path.join(OUT, `${n}.png`) });
 const waehlen = async () => { await tab.click(kachel); for (const z of PIN) await tab.click(`[data-term-taste="${z}"]`); };
 
@@ -100,7 +100,7 @@ try {
   await tab.click('[data-term-knopf="gehen"]');
   await tab.waitForSelector('[data-term-gespeichert]');
   const orange = await tab.textContent('[data-term-gespeichert]');
-  ok('ORANGE "Gespeichert um HH:MM – wird gesendet, sobald Netz da ist" + Name', /Gespeichert um \d\d:\d\d – wird gesendet, sobald Netz da ist/.test(orange) && orange.includes('TIE'), orange.slice(0, 90));
+  ok('ORANGE "Gespeichert um HH:MM – wird gesendet, sobald Netz da ist" + Name', /Gespeichert um \d\d:\d\d – wird gesendet, sobald Netz da ist/.test(orange) && orange.includes('T.IE'), orange.slice(0, 90));
   await shot('03_gespeichert_orange');
   let q = await ws();
   ok('1 Stempel auf dem Tablet gespeichert', q.length === 1 && q[0].aktion === 'gehen');
@@ -109,7 +109,7 @@ try {
   await tab.click('[data-term-fertig]');
   await tab.waitForSelector('[data-term-start]');
   ok('oben "1 Stempel wartet"', (await tab.getAttribute('[data-term-warten]', 'data-term-warten')) === '1');
-  ok('Kachel: nur Kuerzel, kein Status (Datenschutz)', (await tab.textContent(kachel)).trim() === 'TIE');
+  ok('Kachel: nur Kuerzel, kein Status (Datenschutz)', (await tab.textContent(kachel)).trim() === 'T.IE');
   await tab.waitForTimeout(2000);
   await waehlen();
   await tab.waitForSelector('[data-term-knopf="kommen"]', { timeout: 5000 });
@@ -125,7 +125,7 @@ try {
   await tab.waitForSelector('[data-term-nachgereicht="ok"]', { timeout: 25000 });
   await tab.waitForFunction(() => document.querySelectorAll('[data-term-nachgereicht]').length === 2, null, { timeout: 20000 });
   const banner = await tab.locator('[data-term-nachgereicht]').allTextContents();
-  ok('gruen "am Server angekommen" fuer beide, ohne Name/Zeit', banner.length === 2 && banner.every((b) => /am Server angekommen/.test(b) && !/\d\d:\d\d|TIE|Test/.test(b)), banner.join(' | '));
+  ok('gruen "am Server angekommen" fuer beide, ohne Name/Zeit', banner.length === 2 && banner.every((b) => /am Server angekommen/.test(b) && !/\d\d:\d\d|T\.IE|Test/.test(b)), banner.join(' | '));
   await shot('04_nachgereicht');
   e = entries();
   ok('DB: Gehen mit Tablet-Zeit (±5 s)', e[0][2] !== '-' && sek(e[0][2], tGehen.toTimeString().slice(0, 8)) <= 5, `${e[0][2]} vs ${tGehen.toTimeString().slice(0, 8)}`);
@@ -163,7 +163,7 @@ try {
   await tab.click('[data-term-fertig]');
   await ctx.setOffline(false);
   await tab.waitForSelector('[data-term-nachgereicht="abgelehnt"]', { timeout: 25000 });
-  ok('rot "TIE: Nicht gebucht – bitte Rosi oder Drazen melden"', (await tab.textContent('[data-term-nachgereicht="abgelehnt"]')).includes('TIE: Nicht gebucht – bitte Rosi oder Drazen melden'));
+  ok('rot "T.IE: Nicht gebucht – bitte Rosi oder Drazen melden"', (await tab.textContent('[data-term-nachgereicht="abgelehnt"]')).includes('T.IE: Nicht gebucht – bitte Rosi oder Drazen melden'));
   ok('nichts gebucht, Grund gespeichert', entries().length === 2 && sql(`SELECT grund FROM terminal_stempel WHERE geraet_id > ${START_G} AND status = 'abgelehnt' ORDER BY eingang DESC LIMIT 1`) === 'PIN falsch');
   await shot('05_abgelehnt');
 
