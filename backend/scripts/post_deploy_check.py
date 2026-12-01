@@ -156,8 +156,11 @@ def test_employee_checks():
                 return b"".join([c if isinstance(c, bytes) else c.encode() async for c in r.body_iterator])
             z = zipfile.ZipFile(io.BytesIO(asyncio.run(body())))
             return " ".join(z.namelist()) + " ".join(z.read(n).decode("utf-8", "ignore") for n in z.namelist())
-        check("Lexware-Export (alle) ohne Test-MA", pnr not in lex(None))
         from fastapi import HTTPException
+        try:
+            check("Lexware-Export (alle) ohne Test-MA", pnr not in lex(None))
+        except HTTPException as he:   # 404 = im neuen Monat noch keine echte Buchung (z. B. frueh am 1.)
+            check("Lexware-Export (alle) ohne Test-MA", he.status_code == 404, he.detail)
         try:
             only = lex(str(e.id))
             check("Lexware-Export (Test-MA ausdruecklich gewaehlt) ohne Test-MA", pnr not in only)
@@ -231,7 +234,12 @@ def dry_api_tests():
         db.add(e)
         db.flush()
         db.add(EmployeeObjectAssignment(employee_id=e.id, object_id=20, is_active=True, tracking_category="C"))
+        # Testtag fuer Stempeln/Nachtrag: gestern - ausser gestern liegt in einem abgeschlossenen (gesperrten) Monat,
+        # z. B. am 1. nach dem Monatsabschluss; dann heute (Drazen 01.12.2026, reine Teständerung)
         yday = date.today() - timedelta(days=1)
+        if db.execute(__import__("sqlalchemy").text("SELECT count(*) FROM monatsabschluss WHERE monat = :m AND status = 'abgeschlossen'"),
+                      {"m": yday.strftime("%Y-%m")}).scalar():
+            yday = date.today()
         db.add(Schedule(employee_id=e.id, object_id=20, date=yday, weekday=yday.weekday(),
                         start_time=time(8, 0), end_time=time(11, 0), planned_hours=3.0, status="normal"))
         db.commit()   # nur Sicherungspunkt freigeben, die aeussere Transaktion bleibt offen (Rollback am Ende)
