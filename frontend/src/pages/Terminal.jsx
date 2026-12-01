@@ -38,7 +38,8 @@ const GRAU = '#64748b';
 const ROT = '#b42318';            // nur fuer Fehlertexte, immer mit Wort/✗
 const VERLAUF = `linear-gradient(120deg, ${BLAU} 0%, ${BLAU_TIEF} 100%)`;
 // Hero wie seda24.de (Drazen 01.12.2026 22:47): ganze Seite dunkelblauer Verlauf, weisse Schrift, weisse Karten
-const HERO = 'radial-gradient(1100px 600px at 85% -10%, rgba(255,255,255,0.07), rgba(255,255,255,0) 60%), linear-gradient(135deg, #1f4e79 0%, #173d60 100%)';
+// Nur sauberer Blau-Verlauf, kein Glanz/Muster (Drazen 02.12.2026 00:22)
+const HERO = 'linear-gradient(135deg, #1f4e79 0%, #173d60 100%)';
 const WEISS_70 = 'rgba(255,255,255,0.72)';
 const POPPINS = "'Poppins', 'Open Sans', system-ui, sans-serif";
 const ZURUECK_MS = 5000;        // nach der Bestaetigung zurueck zum Start
@@ -104,10 +105,11 @@ const FEST_CSS = `
 html, body, #root { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; touch-action: manipulation; }
 [data-terminal], [data-terminal] * { touch-action: manipulation; }
 [data-terminal] { overscroll-behavior: none; }
-.term-raster { --w: min(270px, calc((100vw - 72px - 56px - 3 * 28px) / 4)); display: flex; flex-wrap: wrap; justify-content: center;
-  align-content: center; gap: 28px; max-width: calc(4 * var(--w) + 3 * 28px); margin: auto; }
+/* Karten sind der Star: je ca. 22 % der Bildschirmbreite, 4 pro Reihe (Drazen 02.12.2026 00:22). Bereich geht bis zum Bildschirmrand (Glow nicht abgeschnitten), 96px = Randabstand */
+.term-raster { --g: 1.2vw; --w: min(24vw, calc((100vw - 96px - 3 * var(--g)) / 4)); display: flex; flex-wrap: wrap; justify-content: center;
+  align-content: center; gap: var(--g); max-width: calc(4 * var(--w) + 3 * var(--g) + 2px); margin: auto; }
 /* Kuerzel-Karte wie Website-Formular: weiss, 24px rund, oben 6px oranger Balken, grosser Schatten, Kuerzel riesig dunkelblau */
-.term-kachel { position: relative; overflow: hidden; width: var(--w); height: calc(var(--w) * 0.64); font-size: calc(var(--w) * min(0.27, 0.86 / var(--z, 3)));
+.term-kachel { position: relative; overflow: hidden; width: var(--w); height: calc(var(--w) * 0.64); font-size: calc(var(--w) * min(0.32, 1 / var(--z, 3)));
   background: #ffffff; border: none; border-radius: 24px; padding: 6px 0 0;
   box-shadow: 0 24px 48px rgba(6, 22, 42, 0.38), 0 6px 14px rgba(6, 22, 42, 0.22);
   color: #1f4e79; font-family: 'Poppins', 'Open Sans', system-ui, sans-serif; font-weight: 700; letter-spacing: 0.03em; line-height: 1;
@@ -117,12 +119,12 @@ html, body, #root { height: 100%; margin: 0; overflow: hidden; overscroll-behavi
 /* Eingestempelt wie die hervorgehobene Website-Karte: dunkelblau, orange Umrandung + oranger Glow, Kuerzel weiss.
    Kein Haekchen, kein Text, keine Zeit. Weiss gegen Dunkelblau ist auch ohne Farbsehen klar (Drazen farbenblind). */
 .term-kachel[data-term-da] { background: linear-gradient(160deg, #1f4e79 0%, #12324f 100%); color: #ffffff;
-  box-shadow: 0 0 0 3px #F5B031, 0 0 0 9px rgba(245, 176, 49, 0.22), 0 0 44px 6px rgba(245, 176, 49, 0.38), 0 24px 48px rgba(6, 22, 42, 0.45); }
+  box-shadow: 0 0 0 3px #F5B031, 0 0 0 9px rgba(245, 176, 49, 0.22), 0 0 26px 0 rgba(245, 176, 49, 0.34), 0 24px 48px rgba(6, 22, 42, 0.45); }
 .term-kachel:active, .term-kachel[data-gedrueckt] { transform: scale(0.96); }
 .term-kachel[data-term-da]:active, .term-kachel[data-term-da][data-gedrueckt] { transform: scale(0.96); }
 @media (orientation: portrait) { .term-kachel { height: calc(var(--w) * 0.95); } }
-.term-logo { height: 84px; }
-@media (orientation: portrait) { .term-logo { height: 60px; } }
+.term-logo { height: 68px; }
+@media (orientation: portrait) { .term-logo { height: 52px; } }
 /* PIN-Tasten + Knoepfe: kurzes Eindruecken */
 .term-taste { transition: transform 0.1s ease, background-color 0.1s ease; -webkit-tap-highlight-color: transparent; }
 .term-taste:active { transform: scale(0.95); background: #eaf1f8 !important; }
@@ -236,17 +238,16 @@ function StartSeite({ start, onWahl, online, meldungen }) {
           {m.ok ? '✓ Ein gespeicherter Stempel ist am Server angekommen'
             : `✗ ${m.name}: Nicht gebucht – bitte Rosi oder Drazen melden`}
         </div>))}
-      {/* Hero-Text wie seda24.de: orange Badge, grosse weisse Ueberschrift, hellere Unterzeile */}
+      {/* Orange Badge + kleine Ueberschrift (eine Zeile), die Karten sind der Star (Drazen 02.12.2026 00:22) */}
       <div style={{ flex: 'none' }}>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: GOLD, color: BLAU_TIEF, borderRadius: 999, padding: '7px 18px 7px 14px',
           fontFamily: POPPINS, fontWeight: 600, fontSize: 18, boxShadow: '0 8px 20px rgba(245,176,49,0.30)' }} data-term-objekt>
           <MapPin size={19} strokeWidth={2.4} />{start?.objekt || 'Terminal'}</div>
-        <div style={{ fontFamily: POPPINS, fontWeight: 700, fontSize: 46, lineHeight: 1.12, marginTop: 14, letterSpacing: '-0.01em' }} data-term-titel>
+        <div style={{ fontFamily: POPPINS, fontWeight: 600, fontSize: 24, lineHeight: 1.2, marginTop: 12, color: 'rgba(255,255,255,0.85)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} data-term-titel>
           {kacheln.length ? 'Bitte auf dein Kürzel tippen' : 'Heute ist hier niemand eingeplant'}<span style={{ color: GOLD }}>*</span></div>
-        <div style={{ fontSize: 20, color: WEISS_70, marginTop: 6 }}>Dann PIN eingeben – fertig ist Kommen oder Gehen.</div>
       </div>
       {/* Raster horizontal + vertikal zentriert, 4 pro Reihe, letzte Reihe mittig (Drazen 01.12.2026 21:30) */}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflowY: 'auto', overscrollBehavior: 'none', padding: '24px 28px' }} data-term-raster-bereich>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflowY: 'auto', overscrollBehavior: 'none', padding: '16px 48px 28px', margin: '0 -36px' }} data-term-raster-bereich>
         <div className="term-raster" data-term-raster>
           {kacheln.map((k) => <Kachel key={k.employee_id} k={k} onClick={onWahl} />)}
         </div>

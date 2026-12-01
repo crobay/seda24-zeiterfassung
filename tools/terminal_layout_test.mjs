@@ -50,6 +50,9 @@ try {
           kfarbe: getComputedStyle(document.querySelector('[data-term-kachel]')).color, kgewicht: Number(getComputedStyle(document.querySelector('[data-term-kachel]')).fontWeight),
           logo: r(document.querySelector('[data-term-logo]')).height,
           titel: document.querySelector('[data-term-titel]').textContent,
+          tfs: parseFloat(getComputedStyle(document.querySelector('[data-term-titel]')).fontSize), th: r(document.querySelector('[data-term-titel]')).height,
+          tgew: Number(getComputedStyle(document.querySelector('[data-term-titel]')).fontWeight),
+          unterzeile: document.body.textContent.includes('Dann PIN eingeben'), hg: getComputedStyle(document.querySelector('[data-terminal]')).backgroundImage,
           kfs: parseFloat(getComputedStyle(document.querySelector('[data-term-kachel]')).fontSize) };
       });
       ok('Viewport fest (user-scalable=no, maximum-scale=1)', /user-scalable=no/.test(m.vp) && /maximum-scale=1/.test(m.vp));
@@ -69,14 +72,18 @@ try {
       const links = Math.min(...m.k.map((x) => x.l)), rechts = Math.max(...m.k.map((x) => x.r));
       const oben = Math.min(...m.k.map((x) => x.t)), unten = Math.max(...m.k.map((x) => x.b));
       ok('waagrecht mittig', nah(links - 0, m.iw - rechts, 3), `${Math.round(links)} | ${Math.round(m.iw - rechts)}`);
-      ok('senkrecht mittig im Bereich', nah(oben - m.bereich.t, m.bereich.b - unten, 3), `${Math.round(oben - m.bereich.t)} | ${Math.round(m.bereich.b - unten)}`);
+      // optisch mittig: im Bereich minimal hoeher (unten 12 px mehr Luft)
+      ok('senkrecht optisch mittig im Bereich', nah(m.bereich.b - unten - (oben - m.bereich.t), 12, 3), `${Math.round(oben - m.bereich.t)} | ${Math.round(m.bereich.b - unten)}`);
+      ok('Karten gross: Breite 20-24 % der Bildschirmbreite', m.k[0].w / m.iw >= 0.2 && m.k[0].w / m.iw <= 0.24, `${(100 * m.k[0].w / m.iw).toFixed(1)} %`);
       if (n === 6) {
         const zweite = m.k.filter((x) => Math.round(x.t) === reihen[1]);
         ok('letzte Reihe mittig', nah(Math.min(...zweite.map((x) => x.l)), m.iw - Math.max(...zweite.map((x) => x.r)), 3));
       }
       ok('Hinweis klein, grau, unten rechts mit *', m.hinweis.fs <= 13 && m.ih - m.hinweis.b < 40 && m.iw - m.hinweis.r < 40 && m.hinweis.text.startsWith('* Dein Kürzel fehlt?'), `${m.hinweis.fs}px, ${Math.round(m.ih - m.hinweis.b)}px unten / ${Math.round(m.iw - m.hinweis.r)}px rechts`);
       ok('Kuerzel SEDA-Dunkelblau #1f4e79, fett', m.kfarbe === 'rgb(31, 78, 121)' && m.kgewicht >= 700, `${m.kfarbe} ${m.kgewicht}`);
-      ok('Logo gross (>= 58 px hoch)', m.logo >= 58, `${Math.round(m.logo)} px`);
+      ok('Logo etwas kleiner (48-70 px hoch)', m.logo >= 48 && m.logo <= 70, `${Math.round(m.logo)} px`);
+      ok('Ueberschrift klein, eine Zeile, SemiBold, ohne Unterzeile', m.tfs <= 26 && m.th < m.tfs * 1.6 && m.tgew === 600 && !m.unterzeile, `${m.tfs}px ${m.tgew}`);
+      ok('Hintergrund nur Blau-Verlauf (kein Glanz)', m.hg.startsWith('linear-gradient') && !m.hg.includes('radial'), m.hg.slice(0, 40));
       ok('Ueberschrift oben', m.titel.startsWith('Bitte auf dein Kürzel tippen'));
       await p.screenshot({ path: path.join(OUT, `${lage}_${n}.png`) });
       if (n === 4) {
