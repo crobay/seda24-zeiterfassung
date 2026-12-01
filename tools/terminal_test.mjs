@@ -71,9 +71,9 @@ try {
   await shot('02_start');
 
   console.log('Kommen');
-  await page.waitForSelector('[data-term-kachel="Test iPhone"]');
+  await page.waitForSelector('[data-term-kachel="TIE"]');
   await shot('03_suche');
-  await page.click('[data-term-kachel="Test iPhone"]');
+  await page.click('[data-term-kachel="TIE"]');
   await page.waitForSelector('[data-term-pin-name]');
   await tippePin(PIN === '9753' ? '9751' : '9753');
   await page.waitForSelector('[data-term-fehler]');
@@ -97,9 +97,9 @@ try {
   ok('nach ~5 s zurueck zum Start', Date.now() - t0 > 3500, `${Date.now() - t0} ms`);
 
   console.log('Gehen');
-  await page.waitForSelector('[data-term-kachel="Test iPhone"]');
-  ok('Kachel zeigt "da seit"', (await page.textContent('[data-term-kachel="Test iPhone"]')).includes('da seit'));
-  await page.click('[data-term-kachel="Test iPhone"]');
+  await page.waitForSelector('[data-term-kachel="TIE"]');
+  ok('Kachel nur Kuerzel, kein "da seit" (Datenschutz)', (await page.textContent('[data-term-kachel="TIE"]')).trim() === 'TIE');
+  await page.click('[data-term-kachel="TIE"]');
   await tippePin(PIN);
   await page.waitForSelector('[data-term-knopf="gehen"]');
   ok('Knopf jetzt GEHEN', (await page.textContent('[data-term-status]')).includes('Eingestempelt seit'));

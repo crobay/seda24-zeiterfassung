@@ -222,7 +222,7 @@ def mein(db, employee_id, user_id, anlegen=False):
         start = start_pin_anlegen(db, employee_id, user_id, "App")
         p = _q(db, "SELECT art, start_nonce, gesetzt_am, gesperrt_bis FROM terminal_pin WHERE employee_id = :e", e=employee_id)
     if not p:
-        return {"status": "keine", "relevant": rel}
+        return {"status": "keine", "relevant": rel, "kuerzel": kurzname(db, None, employee_id)}
     p = p[0]
     if p["art"] == "start" and start is None:
         start = _start_pin(p["start_nonce"]) if p["start_nonce"] else None
@@ -231,6 +231,7 @@ def mein(db, employee_id, user_id, anlegen=False):
             start = start_pin_anlegen(db, employee_id, user_id, "App, Start-PIN erneuert")
     gesperrt = bool(p["gesperrt_bis"] and p["gesperrt_bis"] > datetime.now())
     return {"status": p["art"], "start_pin": start if p["art"] == "start" else None, "relevant": rel,
+            "kuerzel": kurzname(db, None, employee_id),
             "gesetzt_am": p["gesetzt_am"].isoformat() if p["gesetzt_am"] else None,
             "gesperrt_bis": p["gesperrt_bis"].strftime("%H:%M") if gesperrt else None}
 
@@ -318,43 +319,86 @@ def status(db, employee_id):
 
 
 def start(db, g):
-    """Kacheln: MA mit Dienst heute an diesem Objekt + MA, die gerade hier eingestempelt sind (Test-MA nur am Test-Objekt)."""
+    """Kacheln: MA mit Dienst heute an diesem Objekt + MA, die gerade hier eingestempelt sind (Test-MA nur am Test-Objekt).
+    Datenschutz (Drazen 01.12.2026 20:07): das Tablet haengt offen im Putzraum -> je Kachel nur Kennung + Kuerzel
+    ("HMN"), keine Schicht, keine Stempelzeiten, kein Status. Die eigenen Daten erst nach richtiger PIN (pin_info)."""
+    rows = _personen(db, g)
+    kurz = kuerzel_alle(db)
+    return {"objekt": g["objekt"], "object_id": g["object_id"], "terminal": g["name"],
+            "jetzt": datetime.now().isoformat(timespec="seconds"),
+            "kacheln": [{"employee_id": r["id"], "name": kurz.get(r["id"]) or "?"} for r in rows]}
+
+
+def _personen(db, g):
     heute = datetime.now().date()
-    rows = _q(db, f"""
-        SELECT e.id, e.first_name, e.last_name, s.start_time, s.end_time, {_kat_sql()} AS kat
-          FROM schedules s JOIN employees e ON e.id = s.employee_id JOIN users u ON u.id = e.user_id
+    rows = _q(db, """
+        SELECT e.id, e.first_name, e.last_name, e.personal_nr, min(s.start_time) AS beginn
+          FROM schedules s JOIN employees e ON e.id = s.employee_id
          WHERE s.date = :d AND s.object_id = :o AND s.status IN ('normal', 'vertretung')
            AND coalesce(e.is_active, true) AND (NOT coalesce(e.is_test, false) OR :t)
-         ORDER BY s.start_time, e.first_name""", d=heute, o=g["object_id"], t=g["test_objekt"])
-    da = _q(db, f"""
-        SELECT e.id, e.first_name, e.last_name, NULL::time AS start_time, NULL::time AS end_time, {_kat_sql()} AS kat
-          FROM time_entries t JOIN employees e ON e.id = t.employee_id JOIN users u ON u.id = e.user_id
+         GROUP BY e.id ORDER BY min(s.start_time), e.first_name""", d=heute, o=g["object_id"], t=g["test_objekt"])
+    da = _q(db, """
+        SELECT DISTINCT e.id, e.first_name, e.last_name, e.personal_nr
+          FROM time_entries t JOIN employees e ON e.id = t.employee_id
          WHERE t.object_id = :o AND t.check_out IS NULL AND t.check_in > now() - interval '16 hours'
            AND (NOT coalesce(e.is_test, false) OR :t)""", o=g["object_id"], t=g["test_objekt"])
-    kacheln, gesehen = [], set()
+    gesehen, aus = set(), []
     for r in rows + da:
-        if r["id"] in gesehen:
-            continue
-        gesehen.add(r["id"])
-        kacheln.append(_kachel(db, r, g["object_id"]))
-    return {"objekt": g["objekt"], "object_id": g["object_id"], "terminal": g["name"],
-            "jetzt": datetime.now().isoformat(timespec="seconds"), "kacheln": kacheln}
+        if r["id"] not in gesehen:
+            gesehen.add(r["id"])
+            aus.append(r)
+    return aus
 
 
-def _kachel(db, r, object_id):
-    st = status(db, r["id"])
-    heute_fertig = None
-    if not st:
-        f = _q(db, """SELECT check_in, check_out FROM time_entries WHERE employee_id = :e AND object_id = :o
-                       AND check_in::date = current_date AND check_out IS NOT NULL ORDER BY check_out DESC LIMIT 1""",
-               e=r["id"], o=object_id)
-        heute_fertig = f[0] if f else None
-    return {"employee_id": r["id"], "name": f"{r['first_name']} {r['last_name']}", "vorname": r["first_name"],
-            "schicht": f"{r['start_time']:%H:%M}–{r['end_time']:%H:%M}" if r.get("start_time") and r.get("end_time") else None,
-            "auto": (r.get("kat") or "C").upper() == "A",
-            "da_seit": st["check_in"].strftime("%H:%M") if st else None,
-            "da_objekt": st["objekt"] if st and st["object_id"] != object_id else None,
-            "fertig": f"{heute_fertig['check_in']:%H:%M}–{heute_fertig['check_out']:%H:%M}" if heute_fertig else None}
+def _buchstaben(x):
+    return [c for c in (x or "") if c.isalpha()]
+
+
+def _kuerzel_basis(vorname, nachname, lang=False):
+    """Drazens Schema: 1. Buchstabe Vorname + 1. Buchstabe Nachname + letzter Buchstabe Nachname, gross
+    (Ruzica Sertic RSC, Helene Martin HMN, Lara Hardt-Fabrizius LHS). lang: bei Kollision 2. Buchstabe Vorname dazu."""
+    v, n = _buchstaben(vorname), _buchstaben(nachname)
+    if not v or not n:
+        return "".join(v[:2] + n[:1]).upper() or "?"
+    return ("".join(v[:2] if lang else v[:1]) + n[0] + (n[-1] if len(n) > 1 else "")).upper()
+
+
+def kuerzel_alle(db):
+    """Kuerzel aller aktiven MA, eindeutig und stabil (Tablet und App zeigen dasselbe; Drazen 01.12.2026).
+    Kollision -> 2. Buchstabe Vorname dazu (HMN -> HEMN); dann noch gleich -> Personalnummer dazu."""
+    rows = _q(db, "SELECT id, first_name, last_name, personal_nr FROM employees WHERE coalesce(is_active, true) ORDER BY id")
+    return kuerzel_aus(rows)
+
+
+def kuerzel_aus(rows):
+    aus = {r["id"]: _kuerzel_basis(r["first_name"], r["last_name"]) for r in rows}
+    for stufe in (1, 2):
+        gruppen = {}
+        for r in rows:
+            gruppen.setdefault(aus[r["id"]], []).append(r)
+        for kz, g in gruppen.items():
+            if len(g) < 2:
+                continue
+            for r in g:
+                aus[r["id"]] = (_kuerzel_basis(r["first_name"], r["last_name"], lang=True) if stufe == 1
+                                else f"{kz} {''.join(c for c in (r['personal_nr'] or str(r['id'])) if c.isdigit()).lstrip('0') or r['id']}")
+    return aus
+
+
+def kurzname(db, g, employee_id):
+    """Name am Tablet = Kuerzel."""
+    return kuerzel_alle(db).get(employee_id) or "?"
+
+
+def pin_info(db, g, employee_id):
+    """Nur nach richtiger PIN: eigene Schicht heute hier + eigenes Kommen/Gehen heute hier."""
+    s = _q(db, """SELECT start_time, end_time FROM schedules WHERE employee_id = :e AND object_id = :o AND date = current_date
+                   AND status IN ('normal', 'vertretung') ORDER BY start_time""", e=employee_id, o=g["object_id"])
+    z = _q(db, """SELECT check_in, check_out FROM time_entries WHERE employee_id = :e AND object_id = :o
+                   AND check_in::date = current_date ORDER BY check_in""", e=employee_id, o=g["object_id"])
+    return {"schicht": ", ".join(f"{r['start_time']:%H:%M}–{r['end_time']:%H:%M}" for r in s) or None,
+            "heute": [f"{r['check_in']:%H:%M}–{r['check_out']:%H:%M}" if r["check_out"] else f"seit {r['check_in']:%H:%M}"
+                      for r in z]}
 
 
 NICHT_EINGEPLANT = "Du bist heute hier nicht im Dienstplan – bitte Rosi oder Drazen anrufen, sie tragen dich ein"

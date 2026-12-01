@@ -86,7 +86,7 @@ def pin(data: dict, g=Depends(_geraet), db: Session = Depends(get_db)):
         raise HTTPException(403, "PIN falsch – bitte noch einmal")
     if tm.ist_start_pin(db, eid):   # erstes Stempeln mit Start-PIN: erst eigene PIN festlegen (zweimal), dann stempeln
         return {"pin_wechsel": True, "wechsel_schein": tm.wechsel_schein(g["id"], eid), "gueltig_sek": tm.START_WECHSEL_SEK,
-                "name": f"{ma['first_name']} {ma['last_name']}", "vorname": ma["first_name"]}
+                "name": tm.kurzname(db, g, eid), "vorname": ma["first_name"]}
     return _pin_antwort(db, g, ma, eid)
 
 
@@ -108,11 +108,11 @@ def pin_neu(data: dict, g=Depends(_geraet), db: Session = Depends(get_db)):
 def _pin_antwort(db, g, ma, eid):
     st = tm.status(db, eid)
     return {"schein": tm.schein(g["id"], eid), "gueltig_sek": tm.SCHEIN_SEK,
-            "name": f"{ma['first_name']} {ma['last_name']}", "vorname": ma["first_name"],
+            "name": tm.kurzname(db, g, eid), "vorname": ma["first_name"],
             "aktion": "gehen" if st else "kommen",
             "da_seit": st["check_in"].strftime("%H:%M") if st else None,
             "da_objekt": st["objekt"] if st and st["object_id"] != g["object_id"] else None,
-            "auto": tm.ist_auto(db, eid, g["object_id"])}
+            "auto": tm.ist_auto(db, eid, g["object_id"]), **tm.pin_info(db, g, eid)}
 
 
 async def _buchen(db, request, g, ma, eid, aktion, stempel_id=None, zeit=None, gespeichert=None):
@@ -157,7 +157,7 @@ async def _buchen(db, request, g, ma, eid, aktion, stempel_id=None, zeit=None, g
     log_bie2("TERMINAL", name, g["objekt"], f"{aktion.upper()} {gebucht:%H:%M:%S} Eintrag={entry_id} Terminal={g['id']}"
                                             f"{' OFFLINE' if zeit else ''}")
     return {"ok": True, "aktion": aktion, "zeit": gebucht.strftime("%H:%M"), "angekommen": jetzt.strftime("%H:%M"),
-            "name": name, "vorname": ma["first_name"], "entry_id": entry_id, "objekt": g["objekt"]}
+            "name": tm.kurzname(db, g, eid), "vorname": ma["first_name"], "entry_id": entry_id, "objekt": g["objekt"]}
 
 
 def _id(s):
@@ -232,8 +232,7 @@ async def nachreichen(data: dict, request: Request, g=Depends(_geraet), db: Sess
             if not tm.hier_erlaubt(db, g, eid, zeit.date()):
                 raise HTTPException(403, "an dem Tag hier nicht im Dienstplan")
             r = await _buchen(db, request, g, ma, eid, aktion, stempel_id=sid, zeit=zeit, gespeichert=gespeichert)
-            aus.append({"id": sid, "status": "gebucht", "zeit": r["zeit"], "angekommen": r["angekommen"], "name": name,
-                        "aktion": aktion})
+            aus.append({"id": sid, "status": "gebucht", "zeit": r["zeit"], "angekommen": r["angekommen"], "aktion": aktion})
         except HTTPException as x:
             db.rollback()
             if x.status_code >= 500:   # Server-Fehler: nicht ablehnen, das Tablet versucht es wieder
@@ -245,7 +244,7 @@ async def nachreichen(data: dict, request: Request, g=Depends(_geraet), db: Sess
                               "abgelehnt", grund=grund)
             db.commit()
             _melden_abgelehnt(g, name, aktion, zeit, grund)
-            aus.append({"id": sid, "status": "abgelehnt", "zeit": f"{zeit:%H:%M}", "grund": grund, "name": name, "aktion": aktion})
+            aus.append({"id": sid, "status": "abgelehnt", "zeit": f"{zeit:%H:%M}", "grund": grund, "aktion": aktion})
         except Exception as x:
             db.rollback()
             logger.error(f"Terminal nachreichen {sid}: {x}")

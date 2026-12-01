@@ -115,16 +115,12 @@ function Kopf({ start, versatz, onLangDruck, online = true, wartend = 0 }) {
   );
 }
 
+// Datenschutz (Drazen 01.12.2026 20:07): das Tablet ist fuer jeden im Raum lesbar -> nur das Kuerzel (Drazens Schema:
+// Helene Martin = HMN), keine Schicht, keine Stempelzeiten, kein Haken/Status. Die eigenen Daten erst nach der richtigen PIN.
 function Kachel({ k, onClick }) {
-  const da = !!k.da_seit;
   return (
-    <button type="button" style={{ ...S.kachel, borderColor: da ? GRUEN : '#cbd5e1' }} onClick={() => onClick(k)} data-term-kachel={k.name}>
-      <div style={{ fontSize: 30, fontWeight: 800, color: NAVY, lineHeight: 1.15 }}>{k.name}</div>
-      <div style={{ fontSize: 20, color: '#475569', marginTop: 8, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-        {k.schicht && <span>{k.schicht}</span>}
-        {da && <span style={{ color: k.wartet ? ORANGE : GRUEN, fontWeight: 700 }}>● da seit {k.da_seit}{k.da_objekt ? ` (${k.da_objekt})` : ''}{k.wartet ? ' (gespeichert)' : ''}</span>}
-        {!da && k.fertig && <span style={{ fontWeight: 600 }}>✓ {k.fertig}</span>}
-      </div>
+    <button type="button" style={{ ...S.kachel, borderColor: '#cbd5e1', textAlign: 'center', justifyContent: 'center' }} onClick={() => onClick(k)} data-term-kachel={k.name} data-term-ma={k.employee_id}>
+      <div style={{ fontSize: 64, fontWeight: 800, color: NAVY, lineHeight: 1.1, letterSpacing: 6 }}>{k.name}</div>
     </button>
   );
 }
@@ -139,14 +135,14 @@ function StartSeite({ start, onWahl, online, meldungen }) {
         <WifiOff size={30} />Kein Netz – Stempeln geht trotzdem: wird auf dem Tablet gespeichert und gesendet, sobald Netz da ist.</div>}
       {meldungen.map((m) => (
         <div key={m.id} data-term-nachgereicht={m.ok ? 'ok' : 'abgelehnt'} style={{ background: m.ok ? GRUEN : ROT, color: 'white', borderRadius: 16, padding: '12px 20px', marginBottom: 12, fontSize: 22, fontWeight: 700 }}>
-          {m.ok ? `✓ ${m.name}: ${m.aktion === 'kommen' ? 'Kommen' : 'Gehen'} ${m.zeit} – am Server angekommen ${m.angekommen}`
-            : `✗ ${m.name}: ${m.aktion === 'kommen' ? 'Kommen' : 'Gehen'} ${m.zeit} NICHT gebucht (${m.grund}) – die Objektleitung ist informiert`}
+          {m.ok ? '✓ Ein gespeicherter Stempel ist am Server angekommen'
+            : `✗ ${m.name}: gespeicherter Stempel NICHT gebucht (${m.grund}) – die Objektleitung ist informiert`}
         </div>))}
-      <div style={{ fontSize: 30, fontWeight: 700, marginBottom: 18, color: NAVY }}>{kacheln.length ? 'Bitte auf deinen Namen tippen' : 'Heute ist hier niemand eingeplant'}</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 18 }}>
+      <div style={{ fontSize: 30, fontWeight: 700, marginBottom: 18, color: NAVY }}>{kacheln.length ? 'Bitte auf dein Kürzel tippen' : 'Heute ist hier niemand eingeplant'}</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 18 }}>
         {kacheln.map((k) => <Kachel key={k.employee_id} k={k} onClick={onWahl} />)}
       </div>
-      <div style={{ fontSize: 20, color: '#475569', marginTop: 24 }} data-term-hinweis>Dein Name fehlt? Bitte Rosi oder Drazen anrufen – sie tragen dich im Dienstplan ein, dann erscheinst du hier.</div>
+      <div style={{ fontSize: 20, color: '#475569', marginTop: 24 }} data-term-hinweis>Dein Kürzel fehlt? Bitte Rosi oder Drazen anrufen – sie tragen dich im Dienstplan ein, dann erscheinst du hier. Dein Kürzel steht in der App unter Mehr › Meine Stempeluhr-PIN.</div>
     </div>
   );
 }
@@ -188,22 +184,42 @@ function PinSeite({ ma, fehler, busy, onPin, onZurueck, titel = 'Deine PIN', hin
   );
 }
 
+function Stempelknopf({ aktion, busy, onStempeln }) {
+  const kommen = aktion === 'kommen';
+  return (
+    <button type="button" disabled={busy} onClick={() => onStempeln(aktion)} data-term-knopf={aktion}
+      style={{ ...S.knopfGross(kommen ? GRUEN : ROT), opacity: busy ? 0.6 : 1 }}>
+      {kommen ? <LogIn size={72} /> : <LogOut size={72} />}{busy ? 'Moment …' : kommen ? 'KOMMEN' : 'GEHEN'}
+    </button>
+  );
+}
+
+// Erst nach richtiger PIN: eigene Schicht heute + eigenes Kommen/Gehen heute. Ohne Netz kennt das Tablet den Stand nicht
+// (Startseite ohne Status) -> beide Knoepfe; der Server prueft den gespeicherten Stempel beim Nachreichen.
 function KnopfSeite({ info, fehler, busy, onStempeln, onZurueck }) {
   const kommen = info.aktion === 'kommen';
+  const heute = info.heute || [];
   return (
-    <div style={{ ...S.inhalt, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 26, textAlign: 'center' }}>
+    <div style={{ ...S.inhalt, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 22, textAlign: 'center' }}>
       <div style={{ fontSize: 44, fontWeight: 800, color: NAVY }}>{info.name}</div>
       {info.offline && <div style={{ fontSize: 24, fontWeight: 700, color: ORANGE, maxWidth: 900 }} data-term-knopf-offline>Kein Netz – dein Stempel wird auf dem Tablet gespeichert und gesendet, sobald Netz da ist.</div>}
       {info.pin_neu_ok && <div style={{ fontSize: 24, fontWeight: 700, color: GRUEN }} data-term-pin-neu-ok><Check size={26} style={{ verticalAlign: '-4px' }} /> Deine neue PIN ist gespeichert</div>}
-      <div style={{ fontSize: 26, color: '#334155' }} data-term-status>
-        {info.da_seit ? `Eingestempelt seit ${info.da_seit}${info.da_objekt ? ` (${info.da_objekt})` : ''}` : 'Nicht eingestempelt'}
-      </div>
-      {info.auto && kommen
-        ? <div style={{ fontSize: 30, fontWeight: 700, color: NAVY, maxWidth: 800 }} data-term-auto>Du wirst hier automatisch gebucht – Stempeln ist nicht nötig.</div>
-        : <button type="button" disabled={busy} onClick={() => onStempeln(info.aktion)} data-term-knopf={info.aktion}
-            style={{ ...S.knopfGross(kommen ? GRUEN : ROT), opacity: busy ? 0.6 : 1 }}>
-            {kommen ? <LogIn size={72} /> : <LogOut size={72} />}{busy ? 'Moment …' : kommen ? 'KOMMEN' : 'GEHEN'}
-          </button>}
+      {!info.offline && (
+        <div style={{ fontSize: 26, color: '#334155', display: 'flex', flexDirection: 'column', gap: 6 }} data-term-eigen>
+          <span data-term-eigen-schicht>{info.schicht ? `Deine Schicht heute: ${info.schicht}` : 'Heute hier keine Schicht im Plan'}</span>
+          <span data-term-status>
+            {info.da_seit ? `Eingestempelt seit ${info.da_seit}${info.da_objekt ? ` (${info.da_objekt})` : ''}` : 'Nicht eingestempelt'}
+            {heute.filter((h) => !h.startsWith('seit')).length ? ` · heute: ${heute.filter((h) => !h.startsWith('seit')).join(', ')}` : ''}
+          </span>
+        </div>)}
+      {info.offline
+        ? <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <Stempelknopf aktion="kommen" busy={busy} onStempeln={onStempeln} />
+            <Stempelknopf aktion="gehen" busy={busy} onStempeln={onStempeln} />
+          </div>
+        : info.auto && kommen
+          ? <div style={{ fontSize: 30, fontWeight: 700, color: NAVY, maxWidth: 800 }} data-term-auto>Du wirst hier automatisch gebucht – Stempeln ist nicht nötig.</div>
+          : <Stempelknopf aktion={info.aktion} busy={busy} onStempeln={onStempeln} />}
       {fehler && <div role="alert" data-term-fehler style={{ fontSize: 26, fontWeight: 700, color: ROT, maxWidth: 900 }}>{fehler}</div>}
       <button type="button" style={S.zweit} onClick={onZurueck} data-term-zurueck><X size={28} />Abbrechen</button>
     </div>
@@ -420,19 +436,10 @@ export default function Terminal() {
     return () => { clearTimeout(leerlauf.current); window.removeEventListener('pointerdown', neu); window.removeEventListener('keydown', neu); };
   }, [seite, zumStart]);
 
-  // Kacheln mit den noch wartenden Stempeln dieses Tablets (sonst stuende nach Kommen ohne Netz kein "da seit")
-  const kacheln = (start?.kacheln || []).map((k) => {
-    const l = ws.filter((x) => x.employee_id === k.employee_id).slice(-1)[0];
-    if (!l) return k;
-    const z = hm(new Date(l.zeit));
-    return l.aktion === 'kommen' ? { ...k, da_seit: z, da_objekt: null, wartet: true } : { ...k, da_seit: null, fertig: `bis ${z} (gespeichert)` };
-  });
-
   const ohneNetz = (k, pin) => {   // PIN kann ohne Netz nicht geprueft werden -> der Server prueft sie beim Senden
     if (!start?.offline_schluessel) { setFehler('Kein Netz – dieses Tablet war noch nie verbunden. Bitte in der App stempeln.'); return; }
     pinRef.current = pin;
-    setInfo({ offline: true, name: k.name, vorname: k.vorname, aktion: k.da_seit ? 'gehen' : 'kommen', da_seit: k.da_seit,
-      da_objekt: k.da_objekt, auto: k.auto });
+    setInfo({ offline: true, name: k.name, vorname: k.name, aktion: null });
     setSeite('knopf');
   };
 
@@ -478,7 +485,7 @@ export default function Terminal() {
     const x = { id, employee_id: ma.employee_id, name: ma.name, aktion, zeit: jetzt.toISOString(), gespeichert: jetzt.toISOString(), pin };
     wsSetzen((alt) => (alt.some((a) => a.id === id) ? alt : [...alt, x]));
     pinRef.current = null;
-    setErgebnis({ gespeichert: true, aktion, zeit: hm(jetzt), name: ma.name, vorname: ma.vorname }); setSeite('fertig');
+    setErgebnis({ gespeichert: true, aktion, zeit: hm(jetzt), name: ma.name, vorname: ma.name }); setSeite('fertig');
   };
 
   const stempeln = async (aktion) => {
@@ -514,7 +521,7 @@ export default function Terminal() {
   return (
     <div style={S.seite} data-terminal>
       <Kopf start={start} versatz={versatz} online={online} wartend={ws.length} onLangDruck={() => setAbmelden(true)} />
-      {seite === 'start' && <StartSeite start={start && { ...start, kacheln }} onWahl={wahl} online={online} meldungen={meldungen} />}
+      {seite === 'start' && <StartSeite start={start} onWahl={wahl} online={online} meldungen={meldungen} />}
       {seite === 'pin' && ma && <PinSeite ma={ma} fehler={fehler} busy={busy} onPin={pinPruefen} onZurueck={zumStart} />}
       {seite === 'pinneu1' && ma && <PinSeite key="neu1" ma={ma} fehler={fehler} busy={busy} onPin={neuErste} onZurueck={zumStart} titel="Neue eigene PIN"
         hinweis="Das war deine Start-PIN. Lege jetzt deine eigene 4-stellige PIN fest (nicht 1234, 0000 oder gleiche Ziffern)." />}

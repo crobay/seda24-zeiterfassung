@@ -44,7 +44,7 @@ const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, d
   userAgent: 'Mozilla/5.0 (Linux; Android 14; TB311FU) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' });
 const tab = await ctx.newPage();
 tab.on('pageerror', (e) => jsFehler.push(e.message));
-const kachel = '[data-term-kachel="Test iPhone"]';
+const kachel = '[data-term-kachel="TIE"]';
 const shot = (n) => tab.screenshot({ path: path.join(OUT, `${n}.png`) });
 const waehlen = async () => { await tab.click(kachel); for (const z of PIN) await tab.click(`[data-term-taste="${z}"]`); };
 
@@ -85,6 +85,7 @@ try {
   await shot('01_gebucht');
   await tab.click('[data-term-fertig]');
   await tab.waitForSelector('[data-term-start]');
+  await tab.waitForTimeout(2000);   // Tablet-Uhr ist nur auf die Sekunde abgeglichen: Gehen nicht in derselben Sekunde wie Kommen
 
   console.log('3) Netz weg: Gehen + wieder Kommen werden gespeichert');
   await ctx.setOffline(true);
@@ -94,12 +95,12 @@ try {
   await shot('02_kein_netz_start');
   await waehlen();
   await tab.waitForSelector('[data-term-knopf="gehen"]', { timeout: 5000 });
-  ok('ohne Netz: GEHEN-Knopf mit Hinweis', await tab.isVisible('[data-term-knopf-offline]'));
+  ok('ohne Netz: KOMMEN + GEHEN mit Hinweis (Stand unbekannt)', await tab.isVisible('[data-term-knopf-offline]') && await tab.isVisible('[data-term-knopf="kommen"]'));
   const tGehen = new Date();
   await tab.click('[data-term-knopf="gehen"]');
   await tab.waitForSelector('[data-term-gespeichert]');
   const orange = await tab.textContent('[data-term-gespeichert]');
-  ok('ORANGE "Gespeichert um HH:MM – wird gesendet, sobald Netz da ist" + Name', /Gespeichert um \d\d:\d\d – wird gesendet, sobald Netz da ist/.test(orange) && orange.includes('Test iPhone'), orange.slice(0, 90));
+  ok('ORANGE "Gespeichert um HH:MM – wird gesendet, sobald Netz da ist" + Name', /Gespeichert um \d\d:\d\d – wird gesendet, sobald Netz da ist/.test(orange) && orange.includes('TIE'), orange.slice(0, 90));
   await shot('03_gespeichert_orange');
   let q = await ws();
   ok('1 Stempel auf dem Tablet gespeichert', q.length === 1 && q[0].aktion === 'gehen');
@@ -108,7 +109,7 @@ try {
   await tab.click('[data-term-fertig]');
   await tab.waitForSelector('[data-term-start]');
   ok('oben "1 Stempel wartet"', (await tab.getAttribute('[data-term-warten]', 'data-term-warten')) === '1');
-  ok('Kachel: Gehen gespeichert', (await tab.textContent(kachel)).includes('gespeichert'));
+  ok('Kachel: nur Kuerzel, kein Status (Datenschutz)', (await tab.textContent(kachel)).trim() === 'TIE');
   await tab.waitForTimeout(2000);
   await waehlen();
   await tab.waitForSelector('[data-term-knopf="kommen"]', { timeout: 5000 });
@@ -124,7 +125,7 @@ try {
   await tab.waitForSelector('[data-term-nachgereicht="ok"]', { timeout: 25000 });
   await tab.waitForFunction(() => document.querySelectorAll('[data-term-nachgereicht]').length === 2, null, { timeout: 20000 });
   const banner = await tab.locator('[data-term-nachgereicht]').allTextContents();
-  ok('gruen "am Server angekommen HH:MM" fuer beide', banner.length === 2 && banner.every((b) => /am Server angekommen \d\d:\d\d/.test(b)), banner.join(' | '));
+  ok('gruen "am Server angekommen" fuer beide, ohne Name/Zeit', banner.length === 2 && banner.every((b) => /am Server angekommen/.test(b) && !/\d\d:\d\d|TIE|Test/.test(b)), banner.join(' | '));
   await shot('04_nachgereicht');
   e = entries();
   ok('DB: Gehen mit Tablet-Zeit (±5 s)', e[0][2] !== '-' && sek(e[0][2], tGehen.toTimeString().slice(0, 8)) <= 5, `${e[0][2]} vs ${tGehen.toTimeString().slice(0, 8)}`);

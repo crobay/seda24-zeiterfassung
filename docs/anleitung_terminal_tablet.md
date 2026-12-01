@@ -1,13 +1,18 @@
 # Stempel-Tablet Lidl Bie2 einrichten
 
-*Für Drazen, Stand 30.11.2026. Gerät: Lenovo Tab 10.1" FHD (MediaTek G85, 4/64 GB, Android 14, nur WLAN) mit Folio-Hülle. Dauer etwa 30 Minuten.*
+*Für Drazen, Stand 01.12.2026. Gerät: Lenovo Tab 10.1" FHD (MediaTek G85, 4/64 GB, Android 14, nur WLAN) mit Folio-Hülle. Dauer etwa 30 Minuten.*
 
 **Was das Tablet zeigt:**
 - Nur wer **heute laut Dienstplan an Lidl Bie2** eingeteilt ist. Zusätzlich bleibt sichtbar, wer dort gerade eingestempelt ist, damit er ausstempeln kann.
-- Es gibt keine Namenssuche und keine Namen von anderen Objekten.
-- **Einspringer:** Rosi oder Drazen trägt ihn im Cockpit in den Dienstplan ein. Spätestens nach 15 Sekunden erscheint sein Name auf dem Tablet, ohne Neustart.
+- **Datenschutz:** Auf der Startseite stehen **nur Kürzel**, groß (erster Buchstabe Vorname, erster und letzter Buchstabe Nachname: Helene Martin = **HMN**, Ruzica Sertic = RSC, Lara Hardt-Fabrizius = LHS). Keine Namen, keine Schichtzeiten, keine Stempelzeiten, kein Haken, wer da ist.
+  - Bei gleichen Kürzeln kommt der 2. Buchstabe des Vornamens dazu (HEMN / HAMN).
+  - Jeder sieht sein Kürzel in der App unter **Mehr › Meine Stempeluhr-PIN** („Dein Kürzel am Tablet: HMN“).
+  - Erst nach Tippen auf das Kürzel und der richtigen PIN sieht der Mitarbeiter **seine eigene** Schicht und sein Kommen/Gehen von heute. Nach dem Stempeln ist nach 5 Sekunden wieder die Startseite da.
+- Es gibt keine Namenssuche und keine Kürzel von anderen Objekten.
+- **Einspringer:** Rosi oder Drazen trägt ihn im Cockpit in den Dienstplan ein. Spätestens nach 15 Sekunden erscheint sein Kürzel auf dem Tablet, ohne Neustart.
 - Mit Netz zählt die Uhrzeit des Servers. Danach zeigt das Tablet grün: „Gebucht – am Server angekommen HH:MM“.
 - **Ohne Netz** speichert das Tablet den Stempel und zeigt orange: „Gespeichert um HH:MM – wird gesendet, sobald Netz da ist“.
+  - Ohne Netz weiß das Tablet nicht, ob jemand eingestempelt ist. Nach der PIN zeigt es deshalb **KOMMEN und GEHEN**, der Mitarbeiter tippt den richtigen.
   - Kommt das Netz zurück, sendet das Tablet von selbst. Dann steht grün „am Server angekommen HH:MM“.
   - Die PIN prüft der Server beim Senden. Ist sie falsch, wird nichts gebucht, und du bekommst eine Telegram-Nachricht.
 - Oben steht immer die Netzanzeige (grün „Netz ok“ / rot „Kein Netz“), dazu orange, wie viele Stempel noch warten.
@@ -55,7 +60,7 @@ Einen Aktivierungscode oder Link gibt es nicht. Das Tablet meldet sich **einmal 
 1. In Fully erscheint `app.seda.de/terminal` mit „Terminal einrichten“.
 2. **E-Mail und Passwort von Drazen oder Rosi** eintippen. Nur selbst eintippen, nirgends notieren.
 3. Objekt **Lidl Bie2** wählen, Gerätename z. B. `Lidl Bie2 Tablet`, dann **Registrieren**.
-4. Es erscheint der Startbildschirm mit „Lidl Bie2“, der Uhrzeit und den heute eingeplanten Namen.
+4. Es erscheint der Startbildschirm mit „Lidl Bie2“, der Uhrzeit und den Kürzeln der heute Eingeplanten.
 5. Kontrolle am PC: **Cockpit › Terminal**. Dort steht das Gerät mit „zuletzt gesehen“. Dort kannst du es auch **widerrufen** (bei Verlust oder Diebstahl). Danach zeigt das Tablet wieder „Terminal einrichten“.
 
 > Wichtig: In Fully **nicht** „Clear Cache/Cookies on Reload“ oder „Clear Web Storage“ einschalten. Auch nie in den Android-Einstellungen „Daten löschen“ für Fully tippen. Sonst vergisst das Tablet den Geräte-Schlüssel und noch nicht gesendete Stempel.
@@ -106,7 +111,7 @@ Nachteil: **Nach jedem Neustart** ist die Fixierung weg und der Sperrbildschirm 
 
 ## 7. Vor dem ersten Einsatz prüfen
 
-- Im Cockpit-Dienstplan steht für heute jemand an Lidl Bie2. Dessen Name erscheint auf dem Tablet, sonst nicht.
+- Im Cockpit-Dienstplan steht für heute jemand an Lidl Bie2. Dessen Kürzel erscheint auf dem Tablet, sonst nicht.
 - Jeder Mitarbeiter hat in seiner App unter **Mehr › Meine Stempeluhr-PIN** seine Start-PIN. Beim ersten Stempeln legt er am Tablet seine eigene PIN fest.
 - Tablet aus- und wieder einschalten. Ohne dass jemand etwas tippt, muss die Stempelseite wieder kommen.
 - Stecker 10 Minuten dranlassen. Der Bildschirm bleibt an.

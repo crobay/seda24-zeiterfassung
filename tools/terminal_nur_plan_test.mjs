@@ -45,7 +45,7 @@ const tablet = async (w, h) => {
   p.on('pageerror', (e) => jsFehler.push(e.message));
   return p;
 };
-const kachel = '[data-term-kachel="Test iPhone"]';
+const kachel = '[data-term-kachel="TIE"]';
 const ohneQuerscroll = (p) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 
 try {
@@ -85,12 +85,19 @@ try {
   const t0 = Date.now();
   await quer.waitForSelector(kachel, { timeout: 25000 });
   ok('Kachel erscheint ohne Neuladen', true, `${Math.round((Date.now() - t0) / 1000)} s`);
-  ok('Schichtzeit auf der Kachel', (await quer.textContent(kachel)).includes('00:05–23:55'));
+  // Datenschutz (Drazen 01.12.2026 20:07): Startseite nur Kuerzel - keine Namen, Schicht-/Stempelzeiten, kein Status
+  ok('Kachel nur Kuerzel "TIE" (kein Name, keine Schicht)', (await quer.textContent(kachel)).trim() === 'TIE');
+  const sd = await api('GET', '/terminal/start', null, null, tk);
+  ok('Server schickt je Kachel nur employee_id + Kuerzel', sd.data.kacheln.every((k) => Object.keys(k).sort().join() === 'employee_id,name'), JSON.stringify(sd.data.kacheln[0]));
+  ok('Startseite ohne Uhrzeiten/Nachnamen (ausser Kopf-Uhr)', !/\d\d:\d\d|iPhone|da seit|✓/.test(await quer.textContent('[data-term-start]')));
   ok('quer: kein waagrechtes Scrollen', await ohneQuerscroll(quer));
   await quer.screenshot({ path: path.join(OUT, '02_quer_eingeplant.png') });
   await quer.click(kachel);
+  ok('PIN-Seite: nur Kuerzel', (await quer.textContent('[data-term-pin-name]')).trim() === 'TIE');
   for (const z of PIN) await quer.click(`[data-term-taste="${z}"]`);
   await quer.waitForSelector('[data-term-knopf="kommen"]');
+  ok('nach PIN: eigene Schicht sichtbar', (await quer.textContent('[data-term-eigen-schicht]')).includes('Deine Schicht heute: 00:05–23:55'));
+  await quer.screenshot({ path: path.join(OUT, '02b_quer_nach_pin.png') });
   await quer.click('[data-term-knopf="kommen"]');
   await quer.waitForSelector('[data-term-fertig="kommen"]');
   ok('KOMMEN gebucht', sql(`SELECT count(*) FROM time_entries WHERE employee_id = ${EMP} AND id > ${START_ID} AND object_id = 25 AND quelle = 'terminal' AND check_out IS NULL`) === '1');
@@ -102,12 +109,13 @@ try {
   await hoch.evaluate((t) => localStorage.setItem('terminal_token', t), T);
   await hoch.goto(`${BASE}/terminal`);
   await hoch.waitForSelector(kachel, { timeout: 20000 });
-  ok('Kachel bleibt zum Gehen ("da seit")', (await hoch.textContent(kachel)).includes('da seit'));
+  ok('Kachel bleibt zum Gehen, ohne "da seit"/Haken', (await hoch.textContent(kachel)).trim() === 'TIE');
   ok('hoch: kein waagrechtes Scrollen', await ohneQuerscroll(hoch));
   await hoch.screenshot({ path: path.join(OUT, '03_hoch_da.png') });
   await hoch.click(kachel);
   for (const z of PIN) await hoch.click(`[data-term-taste="${z}"]`);
   await hoch.waitForSelector('[data-term-knopf="gehen"]');
+  ok('nach PIN: eigenes "Eingestempelt seit HH:MM"', /Eingestempelt seit \d\d:\d\d/.test(await hoch.textContent('[data-term-status]')));
   await hoch.screenshot({ path: path.join(OUT, '04_hoch_gehen.png') });
   await hoch.click('[data-term-knopf="gehen"]');
   await hoch.waitForSelector('[data-term-fertig="gehen"]');

@@ -62,6 +62,10 @@ export function StempeluhrPinDialog({ onClose }) {
         <button type="button" onClick={onClose} aria-label="Schließen" style={{ position: 'absolute', top: 12, right: 12, background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af', padding: 4 }}><CloseIcon size={20} /></button>
         <h3 style={{ fontSize: 20, fontWeight: 'bold', marginBottom: 12 }}>Meine Stempeluhr-PIN</h3>
         {laedt ? <p>Lädt …</p> : !info ? <p>Die Stempeluhr (Terminal) ist gerade nicht verfügbar.</p> : (<>
+          {info.kuerzel && (   /* am Tablet stehen nur Kuerzel (Datenschutz, Drazen 01.12.2026) */
+            <div style={{ background: '#eef2f7', borderRadius: 10, padding: 12, marginBottom: 14, fontSize: 15 }} data-pin-kuerzel>
+              Dein Kürzel am Tablet: <b style={{ fontSize: 22, letterSpacing: 3, color: '#1e3a5f' }}>{info.kuerzel}</b><br />
+              <span style={{ color: '#6b7280' }}>Am Tablet stehen nur Kürzel – tippe auf deins.</span></div>)}
           {info.status === 'start' && info.start_pin && (
             <div style={{ background: '#fff7e6', borderRadius: 10, padding: 12, marginBottom: 14, fontSize: 15 }} data-pin-dialog-start>
               Deine Start-PIN: <b style={{ fontSize: 22, letterSpacing: 4 }}>{info.start_pin}</b><br />
