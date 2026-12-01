@@ -57,14 +57,12 @@ try {
       ok('Seite = Bildschirm (kein Scrollen waagrecht/senkrecht)', m.sw <= m.iw && m.sh <= m.ih, `${m.sw}x${m.sh} / ${m.iw}x${m.ih}`);
       const reihen = [...new Set(m.k.map((x) => Math.round(x.t)))];
       ok(`${n} Kacheln, max. 4 pro Reihe`, m.k.length === n && reihen.length === Math.ceil(n / 4) && m.k.filter((x) => Math.round(x.t) === reihen[0]).length === Math.min(n, 4));
-      const sig = await p.evaluate(() => [...document.querySelectorAll('[data-term-kachel]')].map((el) => ({ da: el.hasAttribute('data-term-da'),
-        rand: getComputedStyle(el).borderTopColor, haken: getComputedStyle(el, '::after').content })));
-      ok('Eingestempelt-Signal nur bei da: blauer Rand + Haekchen (kein Gruen)', sig.every((x, i) => x.da === (i % 2 === 1)
-        && (x.da ? x.rand === 'rgb(45, 82, 119)' && x.haken.includes('✓') : !x.haken.includes('✓'))), JSON.stringify(sig.slice(0, 2)));
-      ok('Haekchen ueberdeckt das Kuerzel nicht', await p.evaluate(() => [...document.querySelectorAll('[data-term-kachel][data-term-da]')].every((el) => {
-        const r = document.createRange(); r.selectNodeContents(el); const t = r.getBoundingClientRect(), k = el.getBoundingClientRect();
-        const a = getComputedStyle(el, '::after'); const links = k.right - parseFloat(a.right) - parseFloat(a.width), unten = k.top + parseFloat(a.top) + parseFloat(a.height);
-        return t.right <= links || t.top >= unten; })));
+      const sig = await p.evaluate(() => [...document.querySelectorAll('[data-term-kachel]')].map((el) => { const c = getComputedStyle(el);
+        return { da: el.hasAttribute('data-term-da'), schrift: c.color, bild: c.backgroundImage, haken: getComputedStyle(el, '::after').content }; }));
+      ok('Eingestempelt: Karte dunkelblau, Schrift weiss, ohne Haekchen; sonst weiss mit blauer Schrift', sig.every((x, i) => x.da === (i % 2 === 1)
+        && (x.da ? x.schrift === 'rgb(255, 255, 255)' && x.bild.includes('gradient') : x.schrift === 'rgb(31, 78, 121)' && x.bild === 'none')
+        && !String(x.haken).includes('✓')), JSON.stringify(sig.slice(0, 2)));
+      ok('Schrift Poppins geladen (lokal, kein Google-CDN)', await p.evaluate(async () => { await document.fonts.ready; const f = await document.fonts.load('700 40px Poppins', 'H.MN'); return f.length > 0 && f.every((x) => x.status === 'loaded') && ![...document.styleSheets].some((x) => /googleapis|gstatic/.test(x.href || '')); }));
       ok('Leuchtrand nicht abgeschnitten (Abstand zum Rand des Bereichs)', m.k.every((x) => x.l - m.bereich.l >= 10 && m.bereich.r - x.r >= 10), `${Math.round(m.k[0].l - m.bereich.l)} px`);
       ok('Kuerzel passt in die Karte (auch 4 Buchstaben)', await p.evaluate(() => [...document.querySelectorAll('[data-term-kachel]')].every((el) => el.scrollWidth <= el.clientWidth + 1)));
       ok('alle Kacheln gleich gross', m.k.every((x) => nah(x.w, m.k[0].w, 1) && nah(x.h, m.k[0].h, 1)), `${Math.round(m.k[0].w)}x${Math.round(m.k[0].h)}, Schrift ${Math.round(m.kfs)}px`);
@@ -77,7 +75,7 @@ try {
         ok('letzte Reihe mittig', nah(Math.min(...zweite.map((x) => x.l)), m.iw - Math.max(...zweite.map((x) => x.r)), 3));
       }
       ok('Hinweis klein, grau, unten rechts mit *', m.hinweis.fs <= 13 && m.ih - m.hinweis.b < 40 && m.iw - m.hinweis.r < 40 && m.hinweis.text.startsWith('* Dein Kürzel fehlt?'), `${m.hinweis.fs}px, ${Math.round(m.ih - m.hinweis.b)}px unten / ${Math.round(m.iw - m.hinweis.r)}px rechts`);
-      ok('Kuerzel SEDA-Blau #2d5277, fett', m.kfarbe === 'rgb(45, 82, 119)' && m.kgewicht >= 700, `${m.kfarbe} ${m.kgewicht}`);
+      ok('Kuerzel SEDA-Dunkelblau #1f4e79, fett', m.kfarbe === 'rgb(31, 78, 121)' && m.kgewicht >= 700, `${m.kfarbe} ${m.kgewicht}`);
       ok('Logo gross (>= 58 px hoch)', m.logo >= 58, `${Math.round(m.logo)} px`);
       ok('Ueberschrift oben', m.titel.startsWith('Bitte auf dein Kürzel tippen'));
       await p.screenshot({ path: path.join(OUT, `${lage}_${n}.png`) });

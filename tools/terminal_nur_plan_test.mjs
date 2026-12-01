@@ -104,8 +104,8 @@ try {
   await quer.click('[data-term-fertig]');
   await quer.waitForSelector(`${kachel}[data-term-da]`, { timeout: 20000 });
   const sig = await quer.evaluate((sel) => { const el = document.querySelector(sel); const a = getComputedStyle(el, '::after');
-    return { rand: getComputedStyle(el).borderTopColor, haken: a.content, kreis: a.backgroundColor, text: el.textContent }; }, kachel);
-  ok('eingestempelt: blauer Rand + Haekchen-Kreis, kein Text/keine Zeit', sig.rand === 'rgb(45, 82, 119)' && sig.haken.includes('✓') && sig.kreis === 'rgb(45, 82, 119)' && sig.text.trim() === 'T.IE', JSON.stringify(sig));
+    return { schrift: getComputedStyle(el).color, bild: getComputedStyle(el).backgroundImage, haken: a.content, text: el.textContent }; }, kachel);
+  ok('eingestempelt: Karte dunkelblau + weisse Schrift, kein Haekchen/Text/Zeit', sig.schrift === 'rgb(255, 255, 255)' && sig.bild.includes('gradient') && !String(sig.haken).includes('✓') && sig.text.trim() === 'T.IE', JSON.stringify(sig));
   await quer.screenshot({ path: path.join(OUT, '02c_quer_eingestempelt.png') });
   ok('KOMMEN gebucht', sql(`SELECT count(*) FROM time_entries WHERE employee_id = ${EMP} AND id > ${START_ID} AND object_id = 25 AND quelle = 'terminal' AND check_out IS NULL`) === '1');
 

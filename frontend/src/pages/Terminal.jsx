@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { API_URL } from '../config';
+import './terminal-marke.css';
 import { Check, Wifi, WifiOff, X, Delete, LogIn, LogOut, UserRound, Lock } from 'lucide-react';
 
 // Terminal-Modus (Drazen 24.11.2026): festes Tablet am Objekt (erst Lidl Neu Bie2). MA tippt Namen + 4-stellige PIN,
@@ -25,11 +26,19 @@ const zuletztSetzen = (eid, aktion) => {
   localStorage.setItem(ZULETZT_KEY, JSON.stringify(m));
 };
 const zuletzt = (eid) => zuletztAlle()[eid] || null;
-const NAVY = '#163d5c';
-const GOLD = '#F9B233';
-const GRUEN = '#15803d';
-const ROT = '#b91c1c';
-const ORANGE = '#c2410c';
+// SEDA24-Markenbild wie seda24.de + Rechnungsvorlage (Drazen 01.12.2026 22:00): Dunkelblau, Orange/Gold als Akzent,
+// Poppins fuer Ueberschriften, Open Sans fuer Text, heller Grund. Kein Gruen/Rot als einzige Unterscheidung
+// (Drazen farbenblind): immer Wort + Form/Symbol.
+const BLAU = '#1f4e79';
+const BLAU_TIEF = '#163a5c';
+const NAVY = BLAU;
+const GOLD = '#F5B031';
+const HG = '#F4F7FB';
+const TEXT = '#1e293b';
+const GRAU = '#64748b';
+const ROT = '#b42318';            // nur fuer Fehlertexte, immer mit Wort/✗
+const VERLAUF = `linear-gradient(120deg, ${BLAU} 0%, ${BLAU_TIEF} 100%)`;
+const POPPINS = "'Poppins', 'Open Sans', system-ui, sans-serif";
 const ZURUECK_MS = 5000;        // nach der Bestaetigung zurueck zum Start
 const LEERLAUF_MS = 30000;      // PIN-/Knopf-Bildschirm ohne Eingabe -> Start
 const PING_MS = 15000;          // Netz pruefen / Liste auffrischen
@@ -93,24 +102,29 @@ const FEST_CSS = `
 html, body, #root { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; touch-action: manipulation; }
 [data-terminal], [data-terminal] * { touch-action: manipulation; }
 [data-terminal] { overscroll-behavior: none; }
-.term-raster { --w: min(280px, calc((100vw - 56px - 32px - 3 * 28px) / 4)); display: flex; flex-wrap: wrap; justify-content: center;
+.term-raster { --w: min(280px, calc((100vw - 56px - 56px - 3 * 28px) / 4)); display: flex; flex-wrap: wrap; justify-content: center;
   align-content: center; gap: 28px; max-width: calc(4 * var(--w) + 3 * 28px); margin: auto; }
-.term-kachel { width: var(--w); height: calc(var(--w) * 0.64); font-size: calc(var(--w) * min(0.27, 0.86 / var(--z, 3)));
-  background: #ffffff; border: 1px solid #e2e8f0; border-radius: 28px; box-shadow: 0 8px 22px rgba(22, 61, 92, 0.10), 0 1px 3px rgba(22, 61, 92, 0.08);
-  color: #2d5277; font-weight: 800; letter-spacing: 0.06em; line-height: 1; padding: 0; cursor: pointer;
-  display: flex; align-items: center; justify-content: center; -webkit-tap-highlight-color: transparent;
-  transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease; }
-.term-kachel { position: relative; }
-/* Eingestempelt: kraeftiger blauer Rand + hellblaues Leuchten + Haekchen-Kreis oben rechts (Form + Farbe, kein Gruen:
-   Drazen farbenblind, 01.12.2026 21:4x) */
-.term-kachel[data-term-da] { border: 4px solid #2d5277; box-shadow: 0 0 0 7px rgba(96, 165, 250, 0.45), 0 0 14px 4px rgba(96, 165, 250, 0.40); }
-.term-kachel[data-term-da]::after { content: '\\2713'; position: absolute; top: 9px; right: 9px; width: 28px; height: 28px; border-radius: 50%;
-  background: #2d5277; color: #ffffff; font-size: 18px; line-height: 28px; font-weight: 800; letter-spacing: 0; text-align: center;
-  box-shadow: 0 0 0 3px #ffffff, 0 0 0 5px rgba(96, 165, 250, 0.6); }
-.term-kachel:active, .term-kachel[data-gedrueckt] { transform: scale(0.95); background: #e6eef6; box-shadow: 0 2px 6px rgba(22, 61, 92, 0.12); }
+/* Kuerzel-Karte: weiss, 20px rund, weicher Schatten, Kuerzel Poppins 700 in SEDA-Dunkelblau */
+.term-kachel { position: relative; width: var(--w); height: calc(var(--w) * 0.64); font-size: calc(var(--w) * min(0.25, 0.8 / var(--z, 3)));
+  background: #ffffff; border: 1px solid #e3e9f1; border-radius: 20px;
+  box-shadow: 0 10px 30px rgba(31, 78, 121, 0.10), 0 2px 6px rgba(31, 78, 121, 0.06);
+  color: #1f4e79; font-family: 'Poppins', 'Open Sans', system-ui, sans-serif; font-weight: 700; letter-spacing: 0.04em; line-height: 1;
+  padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease, background-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease; }
+/* Eingestempelt: Karte dunkelblau mit weisser Schrift + blauer Glow (wie die hervorgehobene Website-Karte). Kein Haekchen,
+   kein Text, keine Zeit. Hell/Dunkel-Unterschied ist auch ohne Farbsehen klar (Drazen farbenblind). */
+.term-kachel[data-term-da] { background: linear-gradient(135deg, #1f4e79 0%, #163a5c 100%); color: #ffffff; border-color: #1f4e79;
+  box-shadow: 0 0 0 5px rgba(56, 132, 214, 0.35), 0 10px 22px rgba(31, 78, 121, 0.38); }
+.term-kachel:active, .term-kachel[data-gedrueckt] { transform: scale(0.96); background: #eaf1f8; box-shadow: 0 3px 10px rgba(31, 78, 121, 0.14); }
+.term-kachel[data-term-da]:active, .term-kachel[data-term-da][data-gedrueckt] { background: #163a5c; }
 @media (orientation: portrait) { .term-kachel { height: calc(var(--w) * 0.95); } }
 .term-logo { height: 76px; }
-@media (orientation: portrait) { .term-logo { height: 58px; } }
+@media (orientation: portrait) { .term-logo { height: 60px; } }
+/* PIN-Tasten + Knoepfe: kurzes Eindruecken */
+.term-taste { transition: transform 0.1s ease, background-color 0.1s ease; -webkit-tap-highlight-color: transparent; }
+.term-taste:active { transform: scale(0.95); background: #eaf1f8 !important; }
+.term-knopf { transition: transform 0.1s ease, filter 0.1s ease; -webkit-tap-highlight-color: transparent; }
+.term-knopf:active { transform: scale(0.97); filter: brightness(0.95); }
 `;
 function useZoomSperre() {
   useEffect(() => {
@@ -143,13 +157,15 @@ function useZoomSperre() {
 }
 
 const S = {
-  seite: { position: 'fixed', inset: 0, background: '#eef2f6', fontFamily: "'Segoe UI', Roboto, Arial, sans-serif", color: '#0f172a', display: 'flex', flexDirection: 'column', userSelect: 'none', WebkitUserSelect: 'none', overflow: 'hidden', touchAction: 'manipulation', overscrollBehavior: 'none' },
-  kopf: { background: NAVY, color: 'white', display: 'flex', alignItems: 'center', gap: 28, padding: '14px 32px', flex: 'none' },
+  seite: { position: 'fixed', inset: 0, background: HG, fontFamily: "'Open Sans', system-ui, sans-serif", color: TEXT, display: 'flex', flexDirection: 'column', userSelect: 'none', WebkitUserSelect: 'none', overflow: 'hidden', touchAction: 'manipulation', overscrollBehavior: 'none' },
+  kopf: { background: VERLAUF, color: 'white', display: 'flex', alignItems: 'center', gap: 28, padding: '14px 32px', flex: 'none', borderBottom: `6px solid ${GOLD}` },
   inhalt: { flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'none', padding: '24px 28px' },
-  knopfGross: (farbe) => ({ background: farbe, color: 'white', border: 'none', borderRadius: 28, fontSize: 56, fontWeight: 800, padding: '0 40px', minHeight: 200, minWidth: 480, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 24, cursor: 'pointer', boxShadow: '0 6px 16px rgba(0,0,0,0.18)' }),
-  zweit: { background: 'white', color: NAVY, border: `3px solid ${NAVY}`, borderRadius: 18, fontSize: 26, fontWeight: 700, minHeight: 72, padding: '0 28px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 12 },
-  taste: { background: 'white', border: '3px solid #cbd5e1', borderRadius: 20, fontSize: 44, fontWeight: 700, color: NAVY, height: 96, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' },
-  eingabe: { width: '100%', fontSize: 30, minHeight: 72, borderRadius: 16, border: '3px solid #94a3b8', padding: '0 20px', boxSizing: 'border-box' },
+  titel: { fontFamily: POPPINS, fontWeight: 600, color: BLAU },
+  knopfGross: (hg, farbe) => ({ background: hg, color: farbe, border: 'none', borderRadius: 24, fontFamily: POPPINS, fontSize: 54, fontWeight: 700, letterSpacing: '0.03em', padding: '0 48px', minHeight: 196, minWidth: 500, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 26, cursor: 'pointer', boxShadow: '0 14px 34px rgba(31, 78, 121, 0.25)' }),
+  zweit: { background: 'white', color: BLAU, border: `2px solid ${BLAU}`, borderRadius: 14, fontFamily: POPPINS, fontSize: 22, fontWeight: 600, minHeight: 64, padding: '0 26px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 10 },
+  taste: { background: 'white', border: '1px solid #e3e9f1', borderRadius: 20, fontFamily: POPPINS, fontSize: 40, fontWeight: 600, color: BLAU, height: 100, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 6px 18px rgba(31, 78, 121, 0.08)' },
+  eingabe: { width: '100%', fontSize: 30, minHeight: 72, borderRadius: 14, border: '2px solid #cbd5e1', padding: '0 20px', boxSizing: 'border-box' },
+  hinweisKarte: (rand) => ({ background: 'white', borderLeft: `6px solid ${rand}`, borderRadius: 14, boxShadow: '0 6px 18px rgba(31, 78, 121, 0.08)', color: BLAU_TIEF, padding: '12px 20px', fontSize: 21, fontWeight: 600, display: 'flex', gap: 12, alignItems: 'center' }),
 };
 
 function Uhr({ versatz }) {
@@ -157,29 +173,34 @@ function Uhr({ versatz }) {
   useEffect(() => { const i = setInterval(() => setJetzt(new Date(Date.now() + versatz)), 1000); return () => clearInterval(i); }, [versatz]);
   return (
     <div style={{ textAlign: 'right', lineHeight: 1.1 }} data-term-uhr>
-      <div style={{ fontSize: 44, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{jetzt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</div>
-      <div style={{ fontSize: 18, opacity: 0.85 }}>{jetzt.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit' })}</div>
+      <div style={{ fontFamily: POPPINS, fontSize: 38, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{jetzt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</div>
+      <div style={{ fontSize: 15, opacity: 0.8 }}>{jetzt.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit' })}</div>
     </div>
   );
 }
 
+// Kopf wie seda24.de: dunkelblauer Verlauf, weisses Logo gross links, Objekt als Text (kein Kunden-Logo), schmaler
+// oranger Akzentstreifen unten (wie Rechnungsvorlage). Netz + Uhr rechts dezent; ohne Netz Orange + Symbol + Wort.
 function Kopf({ start, versatz, onLangDruck, online = true, wartend = 0 }) {
   const t = useRef(null);
   const drueck = () => { t.current = setTimeout(onLangDruck, 5000); };
   const los = () => clearTimeout(t.current);
+  const pille = { display: 'flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 600, borderRadius: 999, padding: '7px 16px', whiteSpace: 'nowrap' };
   return (
     <header style={S.kopf}>
       <img src="/brand/seda24/logo-seda24-weiss.svg" alt="SEDA24" className="term-logo" style={{ flex: 'none' }} draggable={false}
         onPointerDown={drueck} onPointerUp={los} onPointerLeave={los} onContextMenu={(e) => e.preventDefault()} data-term-logo />
+      <div style={{ width: 2, alignSelf: 'stretch', margin: '6px 0', background: 'rgba(255,255,255,0.18)', flex: 'none' }} />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 28, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} data-term-objekt>{start?.objekt || 'Terminal'}</div>
-        <div style={{ fontSize: 17, color: GOLD, fontWeight: 600 }}>Zeiterfassung</div>
+        <div style={{ fontFamily: POPPINS, fontSize: 30, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} data-term-objekt>{start?.objekt || 'Terminal'}</div>
+        <div style={{ fontSize: 13, color: GOLD, fontWeight: 700, letterSpacing: '0.14em', textTransform: 'uppercase' }}>Zeiterfassung</div>
       </div>
-      {wartend > 0 && <div data-term-warten={wartend} style={{ fontSize: 20, fontWeight: 700, background: ORANGE, borderRadius: 999, padding: '8px 18px', whiteSpace: 'nowrap' }}>
+      {wartend > 0 && <div data-term-warten={wartend} style={{ ...pille, background: GOLD, color: BLAU_TIEF }}>
         {wartend} {wartend === 1 ? 'Stempel wartet' : 'Stempel warten'}</div>}
-      {start && <div data-term-netz={online ? 'ok' : 'weg'} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 20, fontWeight: 700,
-        background: online ? GRUEN : ROT, borderRadius: 999, padding: '8px 18px', whiteSpace: 'nowrap' }}>
-        {online ? <Wifi size={24} /> : <WifiOff size={24} />}{online ? 'Netz ok' : 'Kein Netz'}</div>}
+      {start && <div data-term-netz={online ? 'ok' : 'weg'} style={online
+        ? { ...pille, background: 'rgba(255,255,255,0.08)', border: '1.5px solid rgba(255,255,255,0.3)', color: 'rgba(255,255,255,0.9)' }
+        : { ...pille, background: GOLD, color: BLAU_TIEF, fontWeight: 700 }}>
+        {online ? <Wifi size={18} /> : <WifiOff size={18} />}{online ? 'Netz ok' : 'Kein Netz'}</div>}
       <Uhr versatz={versatz} />
     </header>
   );
@@ -188,7 +209,7 @@ function Kopf({ start, versatz, onLangDruck, online = true, wartend = 0 }) {
 // Datenschutz (Drazen 01.12.2026 20:07): das Tablet ist fuer jeden im Raum lesbar -> nur das Kuerzel (Drazens Schema:
 // Helene Martin = HMN), keine Schicht, keine Stempelzeiten, kein Haken/Status. Die eigenen Daten erst nach der richtigen PIN.
 // Moderne Karte, Kuerzel gross in SEDA-Blau, beim Antippen kurz eingedrueckt (Drazen 01.12.2026 21:32).
-// Eingestempelt (k.da) = blauer Leuchtrand + Haekchen-Kreis, kein Text, keine Zeit (Drazen 21:41, kein Gruen).
+// Eingestempelt (k.da) = Karte dunkelblau mit weisser Schrift + blauer Glow, kein Haekchen/Text/Zeit (Drazen 22:00).
 function Kachel({ k, onClick }) {
   const [gedrueckt, setGedrueckt] = useState(false);
   const los = () => setGedrueckt(false);
@@ -208,16 +229,16 @@ function StartSeite({ start, onWahl, online, meldungen }) {
   const kacheln = start?.kacheln || [];
   return (
     <div style={{ ...S.inhalt, display: 'flex', flexDirection: 'column', overflowY: 'hidden', paddingBottom: 12 }} data-term-start>
-      {!online && <div role="status" data-term-offline style={{ background: ROT, color: 'white', borderRadius: 16, padding: '14px 20px', marginBottom: 18, fontSize: 24, fontWeight: 700, display: 'flex', gap: 14, alignItems: 'center' }}>
-        <WifiOff size={30} />Kein Netz – Stempeln geht trotzdem: wird auf dem Tablet gespeichert und gesendet, sobald Netz da ist.</div>}
+      {!online && <div role="status" data-term-offline style={{ ...S.hinweisKarte(GOLD), marginBottom: 14 }}>
+        <WifiOff size={26} color={BLAU} />Kein Netz – Stempeln geht trotzdem: wird auf dem Tablet gespeichert und gesendet, sobald Netz da ist.</div>}
       {meldungen.map((m) => (
-        <div key={m.id} data-term-nachgereicht={m.ok ? 'ok' : 'abgelehnt'} style={{ background: m.ok ? GRUEN : ROT, color: 'white', borderRadius: 16, padding: '12px 20px', marginBottom: 12, fontSize: 22, fontWeight: 700 }}>
+        <div key={m.id} data-term-nachgereicht={m.ok ? 'ok' : 'abgelehnt'} style={{ ...S.hinweisKarte(m.ok ? BLAU : ROT), marginBottom: 10, color: m.ok ? BLAU_TIEF : ROT }}>
           {m.ok ? '✓ Ein gespeicherter Stempel ist am Server angekommen'
             : `✗ ${m.name}: Nicht gebucht – bitte Rosi oder Drazen melden`}
         </div>))}
-      <div style={{ fontSize: 30, fontWeight: 700, color: NAVY, flex: 'none' }} data-term-titel>{kacheln.length ? 'Bitte auf dein Kürzel tippen*' : 'Heute ist hier niemand eingeplant*'}</div>
+      <div style={{ ...S.titel, fontSize: 28, flex: 'none' }} data-term-titel>{kacheln.length ? 'Bitte auf dein Kürzel tippen*' : 'Heute ist hier niemand eingeplant*'}</div>
       {/* Raster horizontal + vertikal zentriert, 4 pro Reihe, letzte Reihe mittig (Drazen 01.12.2026 21:30) */}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflowY: 'auto', overscrollBehavior: 'none', padding: '18px 16px' }} data-term-raster-bereich>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflowY: 'auto', overscrollBehavior: 'none', padding: '24px 28px' }} data-term-raster-bereich>
         <div className="term-raster" data-term-raster>
           {kacheln.map((k) => <Kachel key={k.employee_id} k={k} onClick={onWahl} />)}
         </div>
@@ -241,35 +262,39 @@ function PinSeite({ ma, fehler, busy, onPin, onZurueck, titel = 'Deine PIN', hin
     setPin(n);
     if (n.length === 4) Promise.resolve(onPin(n)).finally(() => setPin(''));
   };
+  const neben = { ...S.taste, background: '#eef3f9', boxShadow: 'none' };
   return (
-    <div style={{ ...S.inhalt, display: 'flex', gap: 48, alignItems: 'center', justifyContent: 'center' }}>
-      <div style={{ flex: '0 1 420px' }}>
-        <div style={{ fontSize: 26, color: '#475569' }}>Hallo</div>
-        <div style={{ fontSize: 46, fontWeight: 800, color: NAVY, lineHeight: 1.1 }} data-term-pin-name>{ma.name}</div>
-        <div style={{ fontSize: 28, marginTop: 24, display: 'flex', alignItems: 'center', gap: 10 }} data-term-pin-titel><Lock size={28} />{titel}</div>
-        {hinweis && <div style={{ fontSize: 20, marginTop: 10, color: '#334155', maxWidth: 420 }} data-term-pin-hinweis>{hinweis}</div>}
-        <div style={{ display: 'flex', gap: 16, marginTop: 14 }} data-term-pin-punkte={pin.length}>
-          {[0, 1, 2, 3].map((i) => <span key={i} style={{ width: 52, height: 52, borderRadius: 26, border: `4px solid ${NAVY}`, background: i < pin.length ? NAVY : 'white' }} />)}
+    <div style={{ ...S.inhalt, display: 'flex', gap: 64, alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ flex: '0 1 440px' }}>
+        <div style={{ fontSize: 22, color: GRAU }}>Hallo</div>
+        <div style={{ fontFamily: POPPINS, fontSize: 60, fontWeight: 700, color: BLAU, lineHeight: 1.1, letterSpacing: '0.03em' }} data-term-pin-name>{ma.name}</div>
+        <div style={{ width: 56, height: 5, background: GOLD, borderRadius: 3, margin: '16px 0 22px' }} />
+        <div style={{ ...S.titel, fontSize: 26, display: 'flex', alignItems: 'center', gap: 10 }} data-term-pin-titel><Lock size={26} />{titel}</div>
+        {hinweis && <div style={{ fontSize: 19, marginTop: 10, color: GRAU, maxWidth: 440 }} data-term-pin-hinweis>{hinweis}</div>}
+        <div style={{ display: 'flex', gap: 18, marginTop: 18 }} data-term-pin-punkte={pin.length}>
+          {[0, 1, 2, 3].map((i) => <span key={i} style={{ width: 42, height: 42, borderRadius: 21, border: `3px solid ${BLAU}`, background: i < pin.length ? BLAU : 'white', transition: 'background-color 0.1s' }} />)}
         </div>
-        {fehler && <div role="alert" data-term-fehler style={{ marginTop: 22, fontSize: 24, fontWeight: 700, color: ROT }}>{fehler}</div>}
-        <button type="button" style={{ ...S.zweit, marginTop: 32 }} onClick={onZurueck} data-term-zurueck><X size={28} />Zurück</button>
+        {fehler && <div role="alert" data-term-fehler style={{ marginTop: 20, fontSize: 22, fontWeight: 700, color: ROT }}>✗ {fehler}</div>}
+        <button type="button" className="term-knopf" style={{ ...S.zweit, marginTop: 30 }} onClick={onZurueck} data-term-zurueck><X size={24} />Zurück</button>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 120px)', gap: 16 }}>
-        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((z) => <button type="button" key={z} style={S.taste} onClick={() => tippe(z)} data-term-taste={z}>{z}</button>)}
-        <button type="button" style={{ ...S.taste, fontSize: 26 }} onClick={() => setPin('')} aria-label="Löschen">C</button>
-        <button type="button" style={S.taste} onClick={() => tippe('0')} data-term-taste="0">0</button>
-        <button type="button" style={S.taste} onClick={() => setPin(pin.slice(0, -1))} aria-label="Zurück"><Delete size={36} /></button>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 124px)', gap: 16 }}>
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((z) => <button type="button" key={z} className="term-taste" style={S.taste} onClick={() => tippe(z)} data-term-taste={z}>{z}</button>)}
+        <button type="button" className="term-taste" style={{ ...neben, fontSize: 24 }} onClick={() => setPin('')} aria-label="Löschen">C</button>
+        <button type="button" className="term-taste" style={S.taste} onClick={() => tippe('0')} data-term-taste="0">0</button>
+        <button type="button" className="term-taste" style={neben} onClick={() => setPin(pin.slice(0, -1))} aria-label="Zurück"><Delete size={34} /></button>
       </div>
     </div>
   );
 }
 
+// KOMMEN = Orange mit dunkelblauer Schrift + Pfeil hinein, GEHEN = Dunkelblau mit weisser Schrift + Pfeil hinaus:
+// Unterschied ueber Wort, Symbol und Hell/Dunkel - nicht nur ueber die Farbe (Drazen farbenblind).
 function Stempelknopf({ aktion, busy, onStempeln }) {
   const kommen = aktion === 'kommen';
   return (
-    <button type="button" disabled={busy} onClick={() => onStempeln(aktion)} data-term-knopf={aktion}
-      style={{ ...S.knopfGross(kommen ? GRUEN : ROT), opacity: busy ? 0.6 : 1 }}>
-      {kommen ? <LogIn size={72} /> : <LogOut size={72} />}{busy ? 'Moment …' : kommen ? 'KOMMEN' : 'GEHEN'}
+    <button type="button" className="term-knopf" disabled={busy} onClick={() => onStempeln(aktion)} data-term-knopf={aktion}
+      style={{ ...S.knopfGross(kommen ? GOLD : VERLAUF, kommen ? BLAU_TIEF : 'white'), opacity: busy ? 0.6 : 1 }}>
+      {kommen ? <LogIn size={68} strokeWidth={2.5} /> : <LogOut size={68} strokeWidth={2.5} />}{busy ? 'Moment …' : kommen ? 'KOMMEN' : 'GEHEN'}
     </button>
   );
 }
@@ -281,26 +306,27 @@ function KnopfSeite({ info, fehler, busy, onStempeln, onZurueck }) {
   const heute = info.heute || [];
   return (
     <div style={{ ...S.inhalt, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 22, textAlign: 'center' }}>
-      <div style={{ fontSize: 44, fontWeight: 800, color: NAVY }}>{info.name}</div>
-      {info.offline && <div style={{ fontSize: 24, fontWeight: 700, color: ORANGE, maxWidth: 900 }} data-term-knopf-offline>Kein Netz – dein Stempel wird auf dem Tablet gespeichert und gesendet, sobald Netz da ist.</div>}
-      {info.pin_neu_ok && <div style={{ fontSize: 24, fontWeight: 700, color: GRUEN }} data-term-pin-neu-ok><Check size={26} style={{ verticalAlign: '-4px' }} /> Deine neue PIN ist gespeichert</div>}
+      <div style={{ fontFamily: POPPINS, fontSize: 56, fontWeight: 700, color: BLAU, letterSpacing: '0.03em', lineHeight: 1 }}>{info.name}</div>
+      <div style={{ width: 56, height: 5, background: GOLD, borderRadius: 3 }} />
+      {info.offline && <div style={{ ...S.hinweisKarte(GOLD), maxWidth: 900 }} data-term-knopf-offline><WifiOff size={24} color={BLAU} />Kein Netz – dein Stempel wird auf dem Tablet gespeichert und gesendet, sobald Netz da ist.</div>}
+      {info.pin_neu_ok && <div style={{ fontSize: 22, fontWeight: 700, color: BLAU }} data-term-pin-neu-ok><Check size={24} style={{ verticalAlign: '-4px' }} /> Deine neue PIN ist gespeichert</div>}
       {!info.offline && (
-        <div style={{ fontSize: 26, color: '#334155', display: 'flex', flexDirection: 'column', gap: 6 }} data-term-eigen>
+        <div style={{ fontSize: 24, color: GRAU, display: 'flex', flexDirection: 'column', gap: 6 }} data-term-eigen>
           <span data-term-eigen-schicht>{info.schicht ? `Deine Schicht heute: ${info.schicht}` : 'Heute hier keine Schicht im Plan'}</span>
           <span data-term-status>
             {info.da_seit ? `Eingestempelt seit ${info.da_seit}${info.da_objekt ? ` (${info.da_objekt})` : ''}` : 'Nicht eingestempelt'}
             {heute.filter((h) => !h.startsWith('seit')).length ? ` · heute: ${heute.filter((h) => !h.startsWith('seit')).join(', ')}` : ''}
           </span>
         </div>)}
-      {info.offline && kommen && <div style={{ fontSize: 20, color: '#475569', maxWidth: 820 }} data-term-offline-nur-kommen>
+      {info.offline && kommen && <div style={{ fontSize: 19, color: GRAU, maxWidth: 820 }} data-term-offline-nur-kommen>
         Ohne Netz geht Gehen hier nur, wenn du heute an diesem Tablet Kommen gestempelt hast. Sonst bitte in deiner App stempeln.</div>}
       {info.offline
         ? <Stempelknopf aktion={info.aktion} busy={busy} onStempeln={onStempeln} />
         : info.auto && kommen
-          ? <div style={{ fontSize: 30, fontWeight: 700, color: NAVY, maxWidth: 800 }} data-term-auto>Du wirst hier automatisch gebucht – Stempeln ist nicht nötig.</div>
+          ? <div style={{ ...S.titel, fontSize: 30, maxWidth: 800 }} data-term-auto>Du wirst hier automatisch gebucht – Stempeln ist nicht nötig.</div>
           : <Stempelknopf aktion={info.aktion} busy={busy} onStempeln={onStempeln} />}
-      {fehler && <div role="alert" data-term-fehler style={{ fontSize: 26, fontWeight: 700, color: ROT, maxWidth: 900 }}>{fehler}</div>}
-      <button type="button" style={S.zweit} onClick={onZurueck} data-term-zurueck><X size={28} />Abbrechen</button>
+      {fehler && <div role="alert" data-term-fehler style={{ fontSize: 24, fontWeight: 700, color: ROT, maxWidth: 900 }}>✗ {fehler}</div>}
+      <button type="button" className="term-knopf" style={S.zweit} onClick={onZurueck} data-term-zurueck><X size={24} />Abbrechen</button>
     </div>
   );
 }
@@ -316,22 +342,24 @@ function FertigSeite({ r, onWeiter }) {
   if (r.gespeichert) {
     return (
       <div onClick={onWeiter} data-term-fertig={r.aktion} data-term-gespeichert
-        style={{ ...S.inhalt, background: ORANGE, color: 'white', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, textAlign: 'center' }}>
-        <WifiOff size={120} />
-        <div style={{ fontSize: 56, fontWeight: 800, maxWidth: 1100 }}>Gespeichert um {r.zeit} – wird gesendet, sobald Netz da ist</div>
-        <div style={{ fontSize: 40, fontWeight: 700 }}>{r.name} · {kommen ? 'Kommen' : 'Gehen'} {r.zeit} Uhr</div>
-        <div style={{ fontSize: 22, opacity: 0.9 }}>Du musst nichts weiter tun. Das Tablet sendet automatisch. · zurück in {Math.max(rest, 0)} s</div>
+        style={{ ...S.inhalt, background: GOLD, color: BLAU_TIEF, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, textAlign: 'center' }}>
+        <WifiOff size={110} strokeWidth={2.2} />
+        <div style={{ fontFamily: POPPINS, fontSize: 52, fontWeight: 700, maxWidth: 1100, lineHeight: 1.15 }}>Gespeichert um {r.zeit} – wird gesendet, sobald Netz da ist</div>
+        <div style={{ fontFamily: POPPINS, fontSize: 36, fontWeight: 600 }}>{r.name} · {kommen ? 'Kommen' : 'Gehen'} {r.zeit} Uhr</div>
+        <div style={{ fontSize: 21 }}>Du musst nichts weiter tun. Das Tablet sendet automatisch. · zurück in {Math.max(rest, 0)} s</div>
       </div>
     );
   }
   return (
     <div onClick={onWeiter} data-term-fertig={r.aktion}
-      style={{ ...S.inhalt, background: kommen ? GRUEN : NAVY, color: 'white', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, textAlign: 'center' }}>
-      <div style={{ width: 170, height: 170, borderRadius: 85, background: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Check size={130} color={kommen ? GRUEN : NAVY} strokeWidth={3.5} /></div>
-      <div style={{ fontSize: 60, fontWeight: 800 }} data-term-gebucht>Gebucht – am Server angekommen {r.angekommen || r.zeit}</div>
-      <div style={{ fontSize: 40, fontWeight: 700 }}>{kommen ? 'Kommen' : 'Gehen'} {r.zeit} Uhr</div>
-      <div style={{ fontSize: 34 }}>{kommen ? `Hallo ${r.vorname}, gute Arbeit!` : `Danke ${r.vorname}, schönen Feierabend!`}</div>
-      <div style={{ fontSize: 22, opacity: 0.85 }}>zurück in {Math.max(rest, 0)} s</div>
+      style={{ ...S.inhalt, background: VERLAUF, color: 'white', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, textAlign: 'center' }}>
+      <div style={{ width: 160, height: 160, borderRadius: 80, background: kommen ? GOLD : 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 0 10px rgba(255,255,255,0.12)' }}>
+        {kommen ? <LogIn size={92} color={BLAU_TIEF} strokeWidth={2.6} /> : <LogOut size={92} color={BLAU} strokeWidth={2.6} />}</div>
+      <div style={{ fontFamily: POPPINS, fontSize: 54, fontWeight: 700 }} data-term-gebucht>Gebucht – am Server angekommen {r.angekommen || r.zeit}</div>
+      <div style={{ width: 64, height: 5, background: GOLD, borderRadius: 3 }} />
+      <div style={{ fontFamily: POPPINS, fontSize: 38, fontWeight: 600 }}>{kommen ? 'Kommen' : 'Gehen'} {r.zeit} Uhr</div>
+      <div style={{ fontSize: 30, opacity: 0.92 }}>{kommen ? `Hallo ${r.vorname}, gute Arbeit!` : `Danke ${r.vorname}, schönen Feierabend!`}</div>
+      <div style={{ fontSize: 19, opacity: 0.75 }}>zurück in {Math.max(rest, 0)} s</div>
     </div>
   );
 }
@@ -367,7 +395,7 @@ function Einrichtung({ onFertig, hinweis }) {
   return (
     <div style={{ ...S.inhalt, display: 'flex', justifyContent: 'center' }}>
       <div style={{ background: 'white', borderRadius: 20, padding: 32, width: 640, maxWidth: '100%', alignSelf: 'flex-start' }} data-term-einrichtung>
-        <div style={{ fontSize: 32, fontWeight: 800, color: NAVY }}>Terminal einrichten</div>
+        <div style={{ ...S.titel, fontSize: 32 }}>Terminal einrichten</div>
         <div style={{ fontSize: 19, color: '#475569', marginTop: 6 }}>Einmalig durch Admin oder Objektleitung. Danach stempeln die Mitarbeiter hier mit Name und PIN.</div>
         {!login ? (
           <form onSubmit={anmelden} style={{ marginTop: 20, display: 'grid', gap: 14 }}>
@@ -383,7 +411,7 @@ function Einrichtung({ onFertig, hinweis }) {
                 {objekte.map((o) => <option key={o.id} value={o.id}>{o.name}{o.test ? ' (Test)' : ''}</option>)}
               </select></label>
             <label style={{ fontSize: 20 }}>Name des Geräts (optional)<input style={feld} value={f.name} placeholder="z. B. Tablet Eingang" onChange={(e) => setF({ ...f, name: e.target.value })} data-term-geraetename /></label>
-            <button type="button" disabled={busy || !objekt} onClick={registrieren} style={{ ...S.zweit, background: GRUEN, borderColor: GRUEN, color: 'white', justifyContent: 'center' }} data-term-registrieren><Check size={26} />Als Terminal registrieren</button>
+            <button type="button" disabled={busy || !objekt} onClick={registrieren} style={{ ...S.zweit, background: GOLD, borderColor: GOLD, color: BLAU_TIEF, justifyContent: 'center' }} data-term-registrieren><Check size={26} />Als Terminal registrieren</button>
           </div>
         )}
         {fehler && <div role="alert" data-term-fehler style={{ marginTop: 16, fontSize: 20, fontWeight: 700, color: ROT }}>{fehler}</div>}
