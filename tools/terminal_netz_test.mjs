@@ -168,8 +168,10 @@ try {
   await shot('05_abgelehnt');
 
   console.log('7b) Gehen vor Kommen (Server lehnt ab) -> abgelehnt, nicht endlos wiederholen');
+  // Objekt mit Tablet: Kommen per App gesperrt (Drazen 02.12.2026) -> Kommen wie vom Tablet direkt anlegen
   const an0 = await api('POST', '/time-entries/check-in', { object_id: 25 }, MA_TOKEN);
-  ok('Kommen (App) jetzt', an0.status === 200, `${an0.status}`);
+  ok('Kommen (App) am Tablet-Objekt abgelehnt (403)', an0.status === 403, `${an0.status}`);
+  sql(`INSERT INTO time_entries (employee_id, object_id, check_in) VALUES (${EMP}, 25, now())`);
   const { publicEncrypt, constants, randomUUID } = await import('crypto');
   const st0 = await api('GET', '/terminal/start', null, null, { 'X-Terminal-Token': T });
   const sid = randomUUID(); const vor = new Date(Date.now() - 90000);
@@ -182,13 +184,14 @@ try {
   const r2 = await api('POST', '/terminal/nachreichen', { stempel: [st] }, null, { 'X-Terminal-Token': T });
   ok('nochmal gesendet: bleibt abgelehnt, keine zweite Meldung', r2.data.ergebnisse[0].status === 'abgelehnt' && sql(`SELECT count(*) FROM terminal_stempel WHERE stempel_id = '${sid}'`) === '1');
   ok('Buchung bleibt offen (Gehen nicht gebucht)', sql(`SELECT count(*) FROM time_entries WHERE employee_id = ${EMP} AND id > ${START_ID} AND check_out IS NULL`) === '1');
-  await api('POST', '/time-entries/check-out', {}, MA_TOKEN);
 
-  console.log('8) Fallback: eigene App, Terminal am Objekt angemeldet');
-  const an = await api('POST', '/time-entries/check-in', { object_id: 25 }, MA_TOKEN);
-  ok('Kommen in der App geht', an.status === 200, `${an.status}`);
+  // Seit 02.12.2026 (Drazen): Objekt mit Tablet -> KOMMEN/GEHEN in der App gesperrt, nur am Tablet (kein App-Fallback mehr)
+  console.log('8) Eigene App, Terminal am Objekt angemeldet: App-Stempel gesperrt');
   const aus = await api('POST', '/time-entries/check-out', {}, MA_TOKEN);
-  ok('Gehen in der App geht', aus.status === 200, `${aus.status}`);
+  ok('Gehen in der App gesperrt (403, Hinweis Tablet)', aus.status === 403 && /am Tablet/.test(aus.data?.detail || ''), `${aus.status} ${aus.data?.detail}`);
+  const an = await api('POST', '/time-entries/check-in', { object_id: 25 }, MA_TOKEN);
+  ok('Kommen in der App gesperrt (403)', an.status === 403, `${an.status}`);
+  sql(`UPDATE time_entries SET check_out = now() WHERE employee_id = ${EMP} AND id > ${START_ID} AND check_out IS NULL`);
   const aus2 = await api('POST', '/time-entries/check-out', {}, MA_TOKEN);
   ok('App: Gehen ohne Kommen abgelehnt (4xx, kein Endlos-Wiederholen)', aus2.status === 400, `${aus2.status} ${aus2.data?.detail}`);
   ok('keine JS-Fehler', jsFehler.length === 0, jsFehler.slice(0, 3).join(' | '));

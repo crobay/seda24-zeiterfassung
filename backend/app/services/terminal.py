@@ -433,9 +433,48 @@ def mitarbeiter(db, g, employee_id):
     return r[0] if r else None
 
 
+# ------------------------------------------------------------------ App-Stempel an Terminal-Objekten (Drazen 02.12.2026 09:18)
+
+APP_FREI_ROLLEN = {"admin", "objektleiter"}   # Admin/Objektleitung duerfen weiter in der App stempeln
+
+
+def terminal_objekte(db):
+    """Objekte mit angemeldetem (nicht widerrufenem) Terminal."""
+    return {i for (i,) in db.execute(text("SELECT DISTINCT object_id FROM terminal_geraete WHERE widerrufen_am IS NULL"))}
+
+
+def _rolle(user):
+    r = getattr(user, "role", None)
+    return str(getattr(r, "value", r) or "").lower()
+
+
+def app_sperre(db, user, object_id):
+    """Text, wenn KOMMEN/GEHEN in der Mitarbeiter-App an diesem Objekt gesperrt ist (Objekt hat ein Tablet), sonst None.
+    "Zeit nachtragen" (Antrag, Genehmigung Rosi/Drazen) bleibt erlaubt; das Tablet selbst bucht ueber dieselbe Logik ohne
+    diese Pruefung."""
+    if not object_id or _rolle(user) in APP_FREI_ROLLEN:
+        return None
+    try:
+        oid = int(object_id)
+    except (TypeError, ValueError):
+        return None
+    if oid not in terminal_objekte(db):
+        return None
+    name = db.execute(text("SELECT name FROM objects WHERE id = :o"), {"o": oid}).scalar() or "dieses Objekt"
+    return f"Für {name} bitte am Tablet im Putzraum stempeln."
+
+
+def app_sperre_pruefen(db, user, object_id):
+    t = app_sperre(db, user, object_id)
+    if t:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail=t)
+
+
 # ------------------------------------------------------------------ Offline-Meldung
 
 OFFLINE_MIN = 10
+OFFLINE_IMMER_MIN = 30        # rund um die Uhr, auch ohne Schicht: Diebstahl/Ausfall (Drazen 02.12.2026 09:18)
 OFFLINE_KEY = "terminal_offline"
 
 
@@ -452,6 +491,8 @@ def offline_pruefen(db, jetzt=None, melden=None):
     """Alle 2 Min (Scheduler), Telegram an Admin, einmal je Ausfall (Drazen 30.11.2026 20:42/20:45):
     - Terminal seit ueber 10 Min ohne Meldung, waehrend am Objekt laut Dienstplan eine Schicht laeuft (15 Min vor Beginn
       bis 30 Min nach Ende); wieder online -> Entwarnung. Das Tablet meldet sich alle 15 Sek.
+    - Rund um die Uhr (auch nachts, ohne Schicht): seit ueber 30 Min kein Kontakt -> Diebstahl-/Ausfallmeldung
+      (Tablet haengt dauerhaft an Strom + WLAN). Je Ausfall nur eine Meldung, Entwarnung wenn wieder online.
     - Tablet meldet gespeicherte Stempel, die seit ueber 10 Min nicht am Server angekommen sind.
     Test-Objekte nie. Rueckgabe: gesendete Texte."""
     import json
@@ -464,19 +505,26 @@ def offline_pruefen(db, jetzt=None, melden=None):
         SELECT g.id, g.name, o.name AS objekt, g.zuletzt_gesehen, g.warte_anzahl, g.warte_aeltester,
                g.warte_anzahl > 0 AND g.warte_aeltester < CAST(:j AS timestamp) - make_interval(mins => :m) AS warte_alt,
                g.zuletzt_gesehen < CAST(:j AS timestamp) - make_interval(mins => :m) AS offline,
+               g.zuletzt_gesehen < CAST(:j AS timestamp) - make_interval(mins => :mi) AS offline_lang,
                (SELECT string_agg(DISTINCT e.first_name, ', ') FROM schedules s JOIN employees e ON e.id = s.employee_id
                  WHERE s.object_id = g.object_id AND s.date = CAST(:j AS date) AND s.status IN ('normal', 'vertretung')
                    AND CAST(:j AS time) BETWEEN s.start_time - interval '15 minutes' AND s.end_time + interval '30 minutes') AS schicht
           FROM terminal_geraete g JOIN objects o ON o.id = g.object_id
          WHERE g.widerrufen_am IS NULL AND g.zuletzt_gesehen IS NOT NULL AND NOT coalesce(o.is_test, false)""",
-              j=jetzt, m=OFFLINE_MIN)
+              j=jetzt, m=OFFLINE_MIN, mi=OFFLINE_IMMER_MIN)
     texte, neu = [], {}
     for r in rows:
         k = str(r["id"])
-        if r["offline"] and (k in gemeldet or r["schicht"]):
+        seit = r["zuletzt_gesehen"]
+        seit_t = f"{seit:%H:%M}" if seit.date() == jetzt.date() else f"{seit:%d.%m. %H:%M}"
+        if r["offline"] and (k in gemeldet or r["schicht"] or r["offline_lang"]):
             neu[k] = gemeldet.get(k) or jetzt.isoformat(timespec="seconds")
-            if k not in gemeldet:
-                texte.append(f"⚠️ Terminal „{r['name']}“ ({r['objekt']}) ist seit {r['zuletzt_gesehen']:%H:%M} Uhr offline "
+            if k not in gemeldet and not r["schicht"]:
+                texte.append(f"🚨 Terminal „{r['name']}“ ({r['objekt']}) hat seit {seit_t} Uhr keinen Kontakt zum Server "
+                             f"(über {OFFLINE_IMMER_MIN} Min.). Das Tablet hängt dauerhaft an Strom und WLAN – bitte prüfen: "
+                             f"Strom, WLAN oder Tablet weg (Diebstahl)?")
+            elif k not in gemeldet:
+                texte.append(f"⚠️ Terminal „{r['name']}“ ({r['objekt']}) ist seit {seit_t} Uhr offline "
                              f"(über {OFFLINE_MIN} Min.), Schicht läuft: {r['schicht']}. Stempel werden auf dem Tablet gespeichert "
                              f"und nachgesendet, sobald es wieder Netz hat – bitte WLAN/Strom am Tablet prüfen.")
         elif not r["offline"] and k in gemeldet:

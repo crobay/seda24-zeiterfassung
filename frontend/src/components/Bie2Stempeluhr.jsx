@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
-import { Play, Square, Pause, PlayCircle, Building, Clock, AlertCircle, X as CloseIcon, Wifi, WifiOff, Check, RefreshCw, Hourglass, CheckCircle } from 'lucide-react';
+import { Play, Square, Pause, PlayCircle, Building, Clock, AlertCircle, X as CloseIcon, Wifi, WifiOff, Check, RefreshCw, Hourglass, CheckCircle, Tablet } from 'lucide-react';
 import { API_URL } from '../config.js';
 import './stempeluhr-marke.css';
 import { saveCObjects, loadCachedCObjects } from '../services/cObjectsCache';
@@ -825,6 +825,8 @@ const Bie2Stempeluhr = ({ token, onStatusChange, onLogout, shiftsToday = [] }) =
     const obj = (typeof objektId === 'number') ? objektId : selectedObject;
     if (!obj) { setError('Bitte Objekt auswählen'); return; }
     if (actionLoading || isWorking) return;
+    const tab = cObjects.find(o => o.id === obj && o.tablet);   // Objekt mit Tablet: nur dort stempeln
+    if (tab) { setError(tab.tablet); return; }
     setActionLoading(true);
     setError(null);
     try {
@@ -845,6 +847,8 @@ const Bie2Stempeluhr = ({ token, onStatusChange, onLogout, shiftsToday = [] }) =
 
   const handleCheckOut = async () => {
     if (actionLoading) return;
+    const tab = cObjects.find(o => o.id === (currentObjectId || selectedObject) && o.tablet);
+    if (tab) { setError(tab.tablet); return; }
     setActionLoading(true);
     setError(null);
     setMinDurationMsg(null);
@@ -1040,6 +1044,17 @@ const Bie2Stempeluhr = ({ token, onStatusChange, onLogout, shiftsToday = [] }) =
   const hm = (d) => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
   const stdText = (min) => `${Math.floor(min / 60)}:${String(Math.round(min % 60)).padStart(2, '0')} Std.`;
   const objName = (id) => cObjects.find(o => o.id === id)?.name || '';
+  // Objekt mit Tablet (Drazen 02.12.2026): kein KOMMEN/GEHEN in der App, sondern Hinweis + eigenes Kuerzel.
+  // Kommt mit der Objektliste (auch offline gespeichert); Zeit nachtragen bleibt.
+  const tabletObj = (id) => cObjects.find(o => o.id === id && o.tablet) || null;
+  const tabletHinweis = (o, zusatz) => (
+    <div data-ek-tablet role="status" style={{ ...EK.karte, border: `3px solid ${MARKE.navy}`, background: '#eef4fa', color: MARKE.navyDunkel, textAlign: 'center', alignItems: 'center' }}>
+      <Tablet size={56} strokeWidth={2.2} aria-hidden="true" color={MARKE.navy} />
+      <div style={{ ...EK.titel, justifyContent: 'center', fontSize: '24px' }}>{o.tablet}</div>
+      {o.kuerzel && <div style={EK.zeile}>Dein Kürzel am Tablet: <span data-ek-tablet-kuerzel style={{ fontFamily: MARKE.titel, fontSize: '30px', letterSpacing: '0.03em' }}>{o.kuerzel}</span></div>}
+      {zusatz && <div style={EK.klein}>{zusatz}</div>}
+    </div>
+  );
 
   const schichten = (shiftsToday || [])
     .filter(s => s.start_time && s.end_time && s.has_c_assignment !== false
@@ -1309,6 +1324,9 @@ const Bie2Stempeluhr = ({ token, onStatusChange, onLogout, shiftsToday = [] }) =
                     Arbeitszeit läuft{checkInTime ? ` – seit ${hm(checkInTime)} Uhr` : ''}
                   </div>
                 </div>
+                {tabletObj(arbeitsSchicht ? arbeitsSchicht.object_id : (currentObjectId || selectedObject)) ? (
+                  tabletHinweis(tabletObj(arbeitsSchicht ? arbeitsSchicht.object_id : (currentObjectId || selectedObject)), 'GEHEN am Tablet.')
+                ) : (<>
                 {minDurationMsg && (
                   <div style={{ ...EK.karte, border: '3px solid #b45309', background: '#fffbeb', color: '#78350f', fontSize: '17px', fontWeight: 600 }}>
                     <Clock size={24} aria-hidden="true" /> {minDurationMsg}
@@ -1319,6 +1337,7 @@ const Bie2Stempeluhr = ({ token, onStatusChange, onLogout, shiftsToday = [] }) =
                   <Square size={44} strokeWidth={3} aria-hidden="true" /> {actionLoading ? 'Wird übertragen…' : 'GEHEN'}
                 </button>
                 {stempelStatus}
+                </>)}
               </>
             )}
           </div>
@@ -1358,7 +1377,8 @@ const Bie2Stempeluhr = ({ token, onStatusChange, onLogout, shiftsToday = [] }) =
             })()}
 
             {/* Zustand 1: vor Beginn-10 - grauer Knopf, kein Gehen */}
-            {zustand === 'warten' && (
+            {zustand === 'warten' && tabletObj(schicht.object_id) && tabletHinweis(tabletObj(schicht.object_id), `Kommen ab ${hm(schicht.ab)}.`)}
+            {zustand === 'warten' && !tabletObj(schicht.object_id) && (
               <button className="ek-knopf" disabled
                 style={{ ...EK.knopf, ...EK.riesig, background: '#e5e7eb', color: '#374151', border: '4px dashed #6b7280', cursor: 'not-allowed' }}>
                 <Clock size={44} aria-hidden="true" /> Kommen ab {hm(schicht.ab)}
@@ -1377,11 +1397,15 @@ const Bie2Stempeluhr = ({ token, onStatusChange, onLogout, shiftsToday = [] }) =
                 {zustand === 'ohne_plan' && cObjects.length === 1 && !fertig && (
                   kopf(cObjects[0].id, cObjects[0].name)
                 )}
+                {tabletObj(zustand === 'kommen' ? schicht.object_id : selectedObject) ? (
+                  tabletHinweis(tabletObj(zustand === 'kommen' ? schicht.object_id : selectedObject), 'KOMMEN und GEHEN am Tablet.')
+                ) : (<>
                 <button className="ek-knopf" onClick={() => handleCheckIn(zustand === 'kommen' ? schicht.object_id : selectedObject)} disabled={actionLoading}
                   style={{ ...EK.knopf, ...(fertig ? { minHeight: '140px', fontSize: '32px' } : EK.riesig), background: actionLoading ? '#9ca3af' : MARKE.gold, color: MARKE.navyDunkel }}>
                   <Play size={44} strokeWidth={3} aria-hidden="true" /> {actionLoading ? 'Wird übertragen…' : 'KOMMEN'}
                 </button>
                 {!fertig && stempelStatus /* nach Gehen ist die Erledigt-Karte der Status */}
+                </>)}
               </>
             )}
 

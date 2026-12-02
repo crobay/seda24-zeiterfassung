@@ -1,0 +1,117 @@
+"""NUR DEV (Drazen 02.12.2026 09:18): 1) App-Stempel an Objekten mit Tablet gesperrt (ausser Admin/Objektleitung),
+App bekommt Hinweis + Kuerzel; andere Objekte unveraendert. 2) Tablet ueber 30 Min ohne Kontakt -> Telegram rund um die
+Uhr, nur eine Meldung je Ausfall, Entwarnung wenn wieder online (Meldungen hier nur gesammelt, nichts wird gesendet).
+Legt in dev_cockpit kurz ein Test-Tablet fuer Lidl Bie2 (20) an und raeumt danach alles auf (Geraet, Testbuchungen,
+app_settings 'terminal_offline').
+Aufruf aus backend/: venv/bin/python ../tools/terminal_app_sperre_test.py"""
+import json, os, secrets, subprocess, sys, urllib.error, urllib.request
+from datetime import datetime, timedelta
+sys.path.insert(0, os.getcwd())
+from dotenv import load_dotenv
+load_dotenv(".env")
+from sqlalchemy import text
+from app.db.database import SessionLocal
+from app.services import terminal as tm
+
+A = "https://dev.seda.de/api/v1"
+BIE2, ANDERES = 20, 8
+fehler = 0
+def ok(n, c, i=""):
+    global fehler
+    print(f"  [{'OK ' if c else 'XX '}] {n}{' - ' + str(i) if i != '' else ''}")
+    fehler += 0 if c else 1
+
+db = SessionLocal()
+q = lambda sql, **p: db.execute(text(sql), p)
+mail = lambda e: q("SELECT u.email FROM users u JOIN employees e ON e.user_id = u.id WHERE e.id = :e", e=e).scalar()
+def token(m):
+    return subprocess.run(["venv/bin/python", "../tools/dev_token.py", m], capture_output=True, text=True).stdout.strip().splitlines()[-1]
+def api(tk, m, p, body=None):
+    r = urllib.request.Request(A + p, method=m, data=json.dumps(body).encode() if body is not None else None,
+                               headers={"Authorization": f"Bearer {tk}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(r) as x:
+            return x.status, json.load(x)
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+HELENE = 33   # Mitarbeiterin mit C-Zuweisung Bie2
+user = lambda e: q("SELECT u.* FROM users u JOIN employees e ON e.user_id = u.id WHERE e.id = :e", e=e).mappings().first()
+start = q("SELECT coalesce(max(id), 0) FROM time_entries").scalar()
+alt_einst = q("SELECT value FROM app_settings WHERE key = 'terminal_offline'").scalar()
+gid = q("""INSERT INTO terminal_geraete (object_id, name, token_hash, zuletzt_gesehen) VALUES (:o, 'Test-Tablet App-Sperre', :h, now())
+           RETURNING id""", o=BIE2, h=secrets.token_hex(32)).scalar()
+db.commit()
+try:
+    tk = token(mail(HELENE))
+    print("1) App-Sperre")
+    s, objs = api(tk, "GET", "/time-entries/my-c-objects")
+    b = next((o for o in objs if o["id"] == BIE2), {})
+    oname = q("SELECT name FROM objects WHERE id = :o", o=BIE2).scalar()   # DEV "Lidl Neu Bie2", LIVE "Lidl Bie2"
+    ok("App bekommt fuer Bie2 den Hinweis", b.get("tablet") == f"Für {oname} bitte am Tablet im Putzraum stempeln.", b.get("tablet"))
+    ok("... und das eigene Kuerzel", b.get("kuerzel") == tm.kuerzel_alle(db).get(HELENE), b.get("kuerzel"))
+    ok("andere Objekte ohne Hinweis", all("tablet" not in o for o in objs if o["id"] != BIE2), len(objs))
+    s, r = api(tk, "POST", "/time-entries/check-in", {"object_id": BIE2})
+    ok("KOMMEN in der App fuer Bie2 abgelehnt (403 + Hinweis)", s == 403 and "am Tablet" in r.get("detail", ""), f"{s} {r.get('detail')}")
+    ok("... nichts gebucht", q("SELECT count(*) FROM time_entries WHERE id > :s AND employee_id = :e", s=start, e=HELENE).scalar() == 0)
+    eid = q("""INSERT INTO time_entries (employee_id, object_id, check_in) VALUES (:e, :o, now() - interval '1 hour') RETURNING id""",
+            e=HELENE, o=BIE2).scalar()
+    db.commit()
+    s, r = api(tk, "POST", "/time-entries/check-out", {})
+    ok("GEHEN in der App fuer Bie2-Eintrag (vom Tablet) abgelehnt", s == 403 and "am Tablet" in r.get("detail", ""), s)
+    s, r = api(tk, "POST", "/time-entries/switch-object", {"object_id": ANDERES})
+    ok("Objektwechsel weg von Bie2 abgelehnt", s == 403, s)
+    db.expire_all()
+    ok("... Eintrag bleibt offen (Gehen am Tablet)", q("SELECT check_out IS NULL FROM time_entries WHERE id = :i", i=eid).scalar())
+    q("DELETE FROM time_entries WHERE id = :i", i=eid); db.commit()
+    s, r = api(tk, "POST", "/time-entries/war-anwesend", {"object_id": BIE2})
+    ok("'War anwesend' fuer Bie2 abgelehnt", s == 403, s)
+    s, r = api(tk, "POST", "/time-entries/check-in", {"object_id": ANDERES})
+    ok("KOMMEN an anderem Objekt unveraendert moeglich", s == 200 and r.get("object_id") == ANDERES, f"{s} {r.get('detail', '')}")
+    ok("Admin/Objektleitung duerfen weiter (App-Sperre greift nicht)",
+       tm.app_sperre(db, type("U", (), {"role": "admin"})(), BIE2) is None
+       and tm.app_sperre(db, type("U", (), {"role": "objektleiter"})(), BIE2) is None
+       and tm.app_sperre(db, user(HELENE), BIE2) is not None)
+    q("UPDATE terminal_geraete SET widerrufen_am = now() WHERE id = :g", g=gid); db.commit()
+    ok("Tablet widerrufen -> App darf wieder", tm.app_sperre(db, user(HELENE), BIE2) is None)
+    q("UPDATE terminal_geraete SET widerrufen_am = NULL WHERE id = :g", g=gid); db.commit()
+
+    print("2) Ausfallmeldung rund um die Uhr")
+    nacht = datetime.now().replace(hour=3, minute=0, second=0, microsecond=0)   # keine Schicht um 3 Uhr
+    ok("um 3 Uhr keine Schicht an Bie2", not q("""SELECT 1 FROM schedules WHERE object_id = :o AND date = :d
+        AND time '03:00' BETWEEN start_time - interval '15 minutes' AND end_time + interval '30 minutes'""", o=BIE2, d=nacht.date()).first())
+    q("DELETE FROM app_settings WHERE key = 'terminal_offline'"); db.commit()
+    def lauf(gesehen, jetzt):
+        q("UPDATE terminal_geraete SET zuletzt_gesehen = :z WHERE id = :g", z=gesehen, g=gid); db.commit()
+        m = []
+        tm.offline_pruefen(db, jetzt=jetzt, melden=m.append)
+        return [t for t in m if "Test-Tablet App-Sperre" in t]
+    m = lauf(nacht - timedelta(minutes=20), nacht)
+    ok("20 Min ohne Kontakt, keine Schicht: noch keine Meldung", m == [], m)
+    m = lauf(nacht - timedelta(minutes=31), nacht)
+    ok("31 Min ohne Kontakt nachts: eine Meldung (Diebstahl/Ausfall)", len(m) == 1 and "🚨" in m[0] and "02:29" in m[0], m)
+    m = lauf(nacht - timedelta(minutes=31), nacht + timedelta(minutes=10))
+    ok("10 Min spaeter: keine zweite Meldung", m == [], m)
+    m = lauf(nacht - timedelta(minutes=31), nacht + timedelta(hours=3))
+    ok("3 Std spaeter: immer noch nur die eine Meldung", m == [], m)
+    m = lauf(nacht + timedelta(hours=3, minutes=1), nacht + timedelta(hours=3, minutes=2))
+    ok("wieder online: Entwarnung", len(m) == 1 and "wieder online" in m[0], m)
+    m = lauf(nacht + timedelta(hours=3, minutes=3), nacht + timedelta(hours=3, minutes=4))
+    ok("danach Ruhe", m == [], m)
+    gestern = nacht - timedelta(hours=5)   # gestern 22:00
+    m = lauf(gestern, nacht)
+    ok("Ausfall seit gestern: Datum in der Meldung", len(m) == 1 and gestern.strftime("%d.%m. 22:00") in m[0], m)
+finally:
+    db.rollback()
+    for (i,) in q("SELECT id FROM time_entries WHERE id > :s AND employee_id = :e", s=start, e=HELENE).fetchall():
+        q("DELETE FROM km_daily_entries WHERE time_entry_id = :i", i=i)
+        q("DELETE FROM audit_log WHERE entity_type = 'time_entry' AND entity_id = :i", i=i)
+        q("DELETE FROM time_entries WHERE id = :i", i=i)
+    q("DELETE FROM terminal_geraete WHERE id = :g", g=gid)
+    q("DELETE FROM app_settings WHERE key = 'terminal_offline'")
+    if alt_einst is not None:
+        q("INSERT INTO app_settings (key, value, updated_at) VALUES ('terminal_offline', :v, now())", v=alt_einst)
+    db.commit()
+    db.close()
+print(f"FEHLER: {fehler}" if fehler else "ALLES OK")
+sys.exit(1 if fehler else 0)

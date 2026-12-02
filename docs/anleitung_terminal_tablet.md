@@ -18,10 +18,12 @@
   - Die PIN prüft der Server beim Senden. Ist sie falsch, wird nichts gebucht, und du bekommst eine Telegram-Nachricht.
 - Oben steht immer die Netzanzeige (grün „Netz ok“ / rot „Kein Netz“), dazu orange, wie viele Stempel noch warten.
 - **Telegram an dich**, wenn:
-  - das Tablet während einer geplanten Schicht länger als 10 Min. offline ist (danach kommt eine Entwarnung),
+  - das Tablet während einer geplanten Schicht länger als 10 Min. offline ist,
+  - das Tablet **rund um die Uhr** (auch nachts, ohne Schicht) länger als 30 Min. keinen Kontakt zum Server hat: Strom, WLAN oder Diebstahl prüfen. Je Ausfall kommt nur eine Meldung, und eine Entwarnung, sobald es wieder online ist,
   - gespeicherte Stempel länger als 10 Min. nicht ankommen,
   - ein gespeicherter Stempel abgelehnt wird.
-- Geht gar nichts: Der Mitarbeiter trägt seine Zeit in der eigenen App über „Zeit nachtragen“ nach, nicht per WhatsApp. Stempeln in der eigenen App bleibt immer erlaubt.
+- **In der Mitarbeiter-App ist KOMMEN/GEHEN für Lidl Bie2 gesperrt** (seit 02.12.2026). Die App zeigt stattdessen „Für Lidl Bie2 bitte am Tablet im Putzraum stempeln“ und das eigene Kürzel. Der Server lehnt App-Stempel für Objekte mit Tablet ab. Ausgenommen sind Admin und Objektleitung. Andere Objekte sind unverändert.
+- Geht gar nichts: Der Mitarbeiter trägt seine Zeit in der eigenen App über „Zeit nachtragen“ nach (Rosi oder Drazen genehmigen), nicht per WhatsApp.
 
 **Empfehlung: Fully Kiosk Browser PLUS.** Die App gibt es im Play Store. Die Lizenz kostet einmalig 8,90 € je Gerät zzgl. MwSt. Die App ist seit Jahren für Kiosk-Tablets verbreitet. Sie startet nach dem Einschalten von selbst, lässt den Bildschirm an und sperrt alles außer der Stempelseite (raus kommt man nur mit einer Geheim-PIN).
 

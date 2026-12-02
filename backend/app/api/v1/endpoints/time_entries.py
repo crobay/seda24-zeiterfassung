@@ -626,6 +626,11 @@ async def awr_anwesend(
     current_user: User = Depends(get_current_user)
 ):
     """Kategorie B - War anwesend Button"""
+    # Objekt mit Tablet: KOMMEN nur am Tablet (Drazen 02.12.2026); schon gebuchte Stempel-ID (Wiederholung) bleibt ok
+    cid = (object_data or {}).get("client_id")
+    if not (cid and db.query(TimeEntry.id).filter(TimeEntry.client_id == cid).first()):
+        from app.services.terminal import app_sperre_pruefen
+        app_sperre_pruefen(db, current_user, (object_data or {}).get("object_id", 1))
     # Rufe einfach check_in auf
     return await check_in(object_data, db, current_user, client_ip=get_client_ip(request))
 async def check_in(
@@ -770,6 +775,17 @@ def check_out(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    """GEHEN aus der App. Objekt mit Tablet: nur am Tablet (Drazen 02.12.2026). Das Tablet ruft check_out_intern."""
+    employee = db.query(Employee).filter(Employee.user_id == current_user.id).first()
+    if employee:
+        offen = db.query(TimeEntry).filter(TimeEntry.employee_id == employee.id, TimeEntry.check_out == None).first()
+        if offen:
+            from app.services.terminal import app_sperre_pruefen
+            app_sperre_pruefen(db, current_user, offen.object_id)
+    return check_out_intern(request, data, current_user, db)
+
+
+def check_out_intern(request, data, current_user, db):
     # Offline-Sync: client_timestamp und client_id
     client_id = data.get("client_id") if data else None
     client_ts_str = data.get("client_timestamp") if data else None
@@ -1123,7 +1139,12 @@ def switch_object(
     
     if not active_entry:
         raise HTTPException(status_code=400, detail="Kein aktiver Check-in zum Wechseln!")
-    
+
+    # Objekt mit Tablet (alt oder neu): nur am Tablet stempeln (Drazen 02.12.2026)
+    from app.services.terminal import app_sperre_pruefen
+    app_sperre_pruefen(db, current_user, active_entry.object_id)
+    app_sperre_pruefen(db, current_user, data.object_id)
+
     # Beende alten Eintrag
     active_entry.check_out = datetime.now()
     active_entry.server_received_at = datetime.now()
@@ -1308,6 +1329,9 @@ def war_anwesend_booking(
     object_id = data.get('object_id')
     if not object_id:
         raise HTTPException(status_code=400, detail="Objekt fehlt")
+    # Objekt mit Tablet: nur am Tablet stempeln (Drazen 02.12.2026)
+    from app.services.terminal import app_sperre_pruefen
+    app_sperre_pruefen(db, current_user, object_id)
         
     # Vereinfacht - keine Kategorie-Prüfung mehr
     # Prüfe ob heute schon gebucht wurde
@@ -2061,6 +2085,10 @@ def get_my_c_objects(
         from app.services import objekt_marke as om
         marken = om.marken(db, [a.object_id for a in assignments])
         db.commit()
+    # Objekt mit Tablet: App zeigt statt KOMMEN/GEHEN den Hinweis + eigenes Kuerzel (Drazen 02.12.2026)
+    from app.services import terminal as tm
+    tablet = {oid for oid in (a.object_id for a in assignments) if tm.app_sperre(db, current_user, oid)}
+    kuerzel = tm.kuerzel_alle(db).get(employee.id) if tablet else None
     result = []
     for a in assignments:
         obj = db.query(Object).filter(Object.id == a.object_id).first()
@@ -2070,6 +2098,7 @@ def get_my_c_objects(
                 "name": obj.name,
                 "address": obj.address,
                 **({"marke": marken.get(obj.id)} if obj.id in marken else {}),
+                **({"tablet": tm.app_sperre(db, current_user, obj.id), "kuerzel": kuerzel} if obj.id in tablet else {}),
             })
 
     return result

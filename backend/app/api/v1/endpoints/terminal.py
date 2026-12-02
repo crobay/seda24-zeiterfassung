@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.endpoints.admin import verify_admin_or_objektleiter
 from app.api.v1.endpoints.auth import get_current_user
-from app.api.v1.endpoints.time_entries import check_in, check_out, get_client_ip
+from app.api.v1.endpoints.time_entries import check_in, check_out_intern as check_out, get_client_ip  # ohne App-Sperre
 from app.db.database import get_db
 from app.models.models import User
 from app.services import terminal as tm
