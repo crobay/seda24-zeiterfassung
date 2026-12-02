@@ -72,6 +72,28 @@ try:
        tm.app_sperre(db, type("U", (), {"role": "admin"})(), BIE2) is None
        and tm.app_sperre(db, type("U", (), {"role": "objektleiter"})(), BIE2) is None
        and tm.app_sperre(db, user(HELENE), BIE2) is not None)
+    # Befristete Tablet-Pflicht fuer Objektleitung (Ruzica D0002 bis 14.12.2026)
+    from datetime import date
+    ol = user(4)
+    alt_pflicht = q("SELECT value FROM app_settings WHERE key = 'terminal_pflicht_bis'").scalar()
+    q("""INSERT INTO app_settings (key, value, updated_at) VALUES ('terminal_pflicht_bis', '{"4": "2026-12-14"}', now())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"""); db.commit()
+    ok("Objektleitung D0002 mit Befristung: heute gesperrt", ol["role"] in ("OBJEKTLEITER", "objektleiter") and tm.app_sperre(db, ol, BIE2) is not None)
+    ok("... am 14.12. noch gesperrt", tm._pflicht_bis(db, ol, heute=date(2026, 12, 14)))
+    ok("... ab 15.12. wieder Ausnahme", not tm._pflicht_bis(db, ol, heute=date(2026, 12, 15)))
+    ok("... nur D0002, nicht andere Objektleitung/Admin", tm.app_sperre(db, type("U", (), {"role": "admin", "id": -1})(), BIE2) is None)
+    ok("... an anderen Objekten frei", tm.app_sperre(db, ol, ANDERES) is None)
+    tk_ol = token(mail(4))
+    s, objs = api(tk_ol, "GET", "/time-entries/my-c-objects")
+    kat_c = q("SELECT tracking_category FROM employee_object_assignments WHERE employee_id = 4 AND object_id = :o AND is_active", o=BIE2).scalar() == "C"
+    ok("... App von D0002 zeigt Hinweis + Kuerzel R.SC (nur bei C-Zuweisung Bie2; DEV hat A)", not kat_c or any(o["id"] == BIE2 and o.get("tablet") and o.get("kuerzel") == tm.kuerzel_alle(db).get(4) for o in objs))
+    s, r = api(tk_ol, "POST", "/time-entries/check-in", {"object_id": BIE2})
+    ok("... KOMMEN in der App fuer Bie2 abgelehnt (403)", s == 403, s)
+    q("DELETE FROM app_settings WHERE key = 'terminal_pflicht_bis'")
+    if alt_pflicht is not None:
+        q("INSERT INTO app_settings (key, value, updated_at) VALUES ('terminal_pflicht_bis', :v, now())", v=alt_pflicht)
+    db.commit()
+    ok("ohne Befristung: Objektleitung wieder frei", tm.app_sperre(db, user(4), BIE2) is None)
     q("UPDATE terminal_geraete SET widerrufen_am = now() WHERE id = :g", g=gid); db.commit()
     ok("Tablet widerrufen -> App darf wieder", tm.app_sperre(db, user(HELENE), BIE2) is None)
     q("UPDATE terminal_geraete SET widerrufen_am = NULL WHERE id = :g", g=gid); db.commit()

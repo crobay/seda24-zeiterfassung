@@ -436,6 +436,9 @@ def mitarbeiter(db, g, employee_id):
 # ------------------------------------------------------------------ App-Stempel an Terminal-Objekten (Drazen 02.12.2026 09:18)
 
 APP_FREI_ROLLEN = {"admin", "objektleiter"}   # Admin/Objektleitung duerfen weiter in der App stempeln
+# Befristete Tablet-Pflicht trotz Admin/Objektleitung: app_settings 'terminal_pflicht_bis' = {"<employee_id>": "JJJJ-MM-TT"},
+# gilt bis einschliesslich zu dem Tag, danach automatisch wieder die Ausnahme (Ruzica D0002 bis 14.12.2026, Drazen 02.12. 09:44)
+PFLICHT_KEY = "terminal_pflicht_bis"
 
 
 def terminal_objekte(db):
@@ -448,11 +451,30 @@ def _rolle(user):
     return str(getattr(r, "value", r) or "").lower()
 
 
+def _pflicht_bis(db, user, heute=None):
+    """True, wenn fuer den MA dieses Benutzers heute eine befristete Tablet-Pflicht gilt."""
+    import json
+    from datetime import date
+    roh = db.execute(text("SELECT value FROM app_settings WHERE key = :k"), {"k": PFLICHT_KEY}).scalar()
+    if not roh:
+        return False
+    try:
+        bis = json.loads(roh)
+    except ValueError:
+        return False
+    e = db.execute(text("SELECT id FROM employees WHERE user_id = :u"), {"u": getattr(user, "id", None)}).scalar()
+    d = bis.get(str(e)) if e else None
+    try:
+        return bool(d) and (heute or date.today()) <= date.fromisoformat(d)
+    except ValueError:
+        return False
+
+
 def app_sperre(db, user, object_id):
     """Text, wenn KOMMEN/GEHEN in der Mitarbeiter-App an diesem Objekt gesperrt ist (Objekt hat ein Tablet), sonst None.
     "Zeit nachtragen" (Antrag, Genehmigung Rosi/Drazen) bleibt erlaubt; das Tablet selbst bucht ueber dieselbe Logik ohne
     diese Pruefung."""
-    if not object_id or _rolle(user) in APP_FREI_ROLLEN:
+    if not object_id or (_rolle(user) in APP_FREI_ROLLEN and not _pflicht_bis(db, user)):
         return None
     try:
         oid = int(object_id)
