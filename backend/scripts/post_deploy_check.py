@@ -277,6 +277,15 @@ def dry_api_tests():
                 {"e": e.id, "k": kind}).scalar()
 
         today = date.today().isoformat()
+        # App-Sperre an Objekten mit Tablet (Drazen 02.12.2026): mit Tablet an Bie2 -> KOMMEN in der App 403.
+        # Fuer die folgenden Stempel-Pruefungen gilt Bie2 als Objekt ohne Tablet (nur in diesem Test, keine DB-Aenderung).
+        import app.services.terminal as tm
+        _tablet_objekte = tm.terminal_objekte
+        tm.terminal_objekte = lambda _db: {20}
+        r = client.post(f"{T}/check-in", headers=h, json={"object_id": 20})
+        check("App-KOMMEN an Objekt mit Tablet gesperrt (403 + Hinweis)", r.status_code == 403 and "am Tablet" in r.text,
+              f"HTTP {r.status_code}")
+        tm.terminal_objekte = lambda _db: set()
         # (b) Kommen vergessen (mit Gehen-Zeit) -> Antrag
         r = client.post(f"{T}/catch-up", headers=h, json={"object_id": 20, "catch_up_type": "kommen_vergessen",
                         "date": today, "time": "06:00", "time_end": "07:00", "reason": "technisch",
@@ -352,6 +361,8 @@ def dry_api_tests():
     except Exception as ex:
         check("Trockentest ohne Ausnahme", False, repr(ex)[:300])
     finally:
+        import app.services.terminal as tm
+        tm.terminal_objekte = locals().get("_tablet_objekte") or tm.terminal_objekte
         db.close()
         trans.rollback()
         conn.close()
