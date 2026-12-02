@@ -1,9 +1,12 @@
 // NUR DEV: Bildschirmschoner /terminal-ruhe.html fuer das Stempel-Tablet (Drazen 02.12.2026 08:08). Quer 1280x800 + hoch.
-// Prueft: nur statische Anfragen der Seite selbst (keine /api/), keine Mitarbeiter-Daten, Uhr = Tablet-Zeit, Zoom-Sperre, kein Scrollen,
+// Prueft: ohne Geraete-Schluessel nur statische Anfragen (keine /api/), mit Schluessel (nur DEV, kurz ein Test-Geraet an
+// Objekt 25) jede Minute genau das Lebenszeichen POST /api/v1/terminal/lebenszeichen -> zuletzt gesehen; keine Mitarbeiter-Daten, Uhr = Tablet-Zeit, Zoom-Sperre, kein Scrollen,
 // Logo/Uhr wandern alle 60 Sek. (Playwright-Uhr vorgespult), dunkler als die Startseite, startet auch ohne Netz (Service Worker).
 // Aufruf (aus backend/): node ../tools/terminal_ruhe_test.mjs <ordner>
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
+import { execFileSync } from 'child_process';
 const BT = '/var/www/vhosts/seda.de/app.seda.de/zeiterfassung/tools/browsertest';
 process.env.PLAYWRIGHT_BROWSERS_PATH = path.join(BT, 'ms-playwright');
 const { chromium } = await import(path.join(BT, 'node_modules/playwright/index.mjs'));
@@ -75,6 +78,31 @@ try {
       await ctx.setOffline(false);
     }
     await ctx.close();
+  }
+  if (BASE.includes('dev.seda.de')) {
+    console.log('Lebenszeichen (DEV, Test-Geraet an Objekt 25)');
+    const sql = (q) => execFileSync('sudo', ['-n', '-u', 'postgres', 'psql', '-d', 'dev_cockpit', '-X', '-tA', '-c', q], { cwd: '/tmp' }).toString().trim();
+    const tok = crypto.randomBytes(24).toString('hex');
+    const gid = sql(`INSERT INTO terminal_geraete (object_id, name, token_hash, zuletzt_gesehen) VALUES (25, 'Test-Ruhe', '${crypto.createHash('sha256').update(tok).digest('hex')}', now() - interval '40 minutes') RETURNING id`).split('\n')[0];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+      const p = await ctx.newPage();
+      const api = [];
+      p.on('request', (r) => { if (new URL(r.url()).pathname.startsWith('/api/')) api.push(`${r.method()} ${new URL(r.url()).pathname} ${r.postData() || ''}`.trim()); });
+      await p.clock.install();
+      await p.goto(`${BASE}/terminal-ruhe.html`);
+      await p.evaluate((t) => localStorage.setItem('terminal_token', t), tok);
+      await p.reload(); await p.waitForSelector('[data-ruhe-uhr]');
+      await p.waitForTimeout(1500);
+      const vorher = Number(sql(`SELECT extract(epoch from now() - zuletzt_gesehen)::int FROM terminal_geraete WHERE id = ${gid}`));
+      ok('beim Start: Lebenszeichen -> zuletzt gesehen aktuell', vorher < 10, `${vorher} s`);
+      sql(`UPDATE terminal_geraete SET zuletzt_gesehen = now() - interval '40 minutes' WHERE id = ${gid}`);
+      await p.clock.runFor(60000); await p.waitForTimeout(1500);
+      const nach = Number(sql(`SELECT extract(epoch from now() - zuletzt_gesehen)::int FROM terminal_geraete WHERE id = ${gid}`));
+      ok('nach 60 Sek. erneut Lebenszeichen', nach < 10, `${nach} s`);
+      ok('nur Lebenszeichen, ohne Daten (POST ohne Inhalt)', api.length >= 2 && api.every((a) => a === 'POST /api/v1/terminal/lebenszeichen'), api.join(' | '));
+      await ctx.close();
+    } finally { sql(`DELETE FROM terminal_geraete WHERE id = ${gid}`); }
   }
   ok('keine JS-Fehler', js.length === 0, js.slice(0, 3).join(' | '));
 } catch (x) {

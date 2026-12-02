@@ -7,7 +7,7 @@ import logging
 import re
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -63,6 +63,13 @@ def registrieren(data: dict, db: Session = Depends(get_db), user=Depends(verify_
     except (ValueError, LookupError) as x:
         db.rollback()
         _fehler(x)
+
+
+@router.post("/lebenszeichen", status_code=204)
+def lebenszeichen(g=Depends(_geraet)):
+    """Bildschirmschoner (terminal-ruhe.html) jede Minute: nur 'Terminal lebt' (zuletzt gesehen), keine Daten zurueck.
+    Sonst haelt Fully die Stempelseite im Bildschirmschoner an -> Fehlalarm 'ohne Kontakt' (Drazen 02.12.2026 09:57)."""
+    return Response(status_code=204)
 
 
 @router.get("/start")

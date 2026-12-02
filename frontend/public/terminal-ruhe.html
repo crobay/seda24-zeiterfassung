@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <!-- Bildschirmschoner fuer das Stempel-Tablet (Fully Kiosk "Screensaver URL"), Drazen 02.12.2026 08:08.
-     Rein statisch: keine API-Anfragen, keine Namen/Kuerzel/Zeiten von Mitarbeitern. Uhr kommt vom Tablet.
+     Keine Namen/Kuerzel/Zeiten von Mitarbeitern. Uhr kommt vom Tablet. Einzige Server-Anfrage: jede Minute ein
+     Lebenszeichen des angemeldeten Terminals (POST /api/v1/terminal/lebenszeichen, keine Daten zurueck), sonst meldet der
+     Server "Tablet ohne Kontakt", weil Fully die Stempelseite im Bildschirmschoner anhaelt (Drazen 02.12.2026 09:57).
      Logo + Uhr wandern alle 60 Sek. leicht (gegen Einbrennen). Beenden per Beruehrung macht Fully selbst. -->
 <html lang="de">
 <head>
@@ -52,8 +54,18 @@
     g.style.transform = 'translate(calc(-50% + ' + x + 'px), calc(-50% + ' + y + 'px))';
     g.setAttribute('data-ruhe-pos', x + ',' + y);
   }
+  // Lebenszeichen mit dem Geraete-Schluessel der Stempelseite (gleicher Speicher); ohne Schluessel/Netz: nichts tun
+  function lebenszeichen() {
+    var t = null;
+    try { t = localStorage.getItem('terminal_token'); } catch (e) { /* kein Speicher */ }
+    if (!t || !window.fetch) return;
+    fetch('/api/v1/terminal/lebenszeichen', { method: 'POST', headers: { 'X-Terminal-Token': t }, cache: 'no-store', keepalive: true })
+      .catch(function () { /* ohne Netz: naechste Minute wieder */ });
+  }
   zeige();
+  lebenszeichen();
   setInterval(wandern, 60000);
+  setInterval(lebenszeichen, 60000);
   // Zoom-Sperre (wie Terminal): keine Gesten, kein Doppeltipp-Zoom, kein Kontextmenue
   ['gesturestart', 'gesturechange', 'gestureend', 'dblclick', 'contextmenu'].forEach(function (t) {
     document.addEventListener(t, function (e) { e.preventDefault(); }, { passive: false });

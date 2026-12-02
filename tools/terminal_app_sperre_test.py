@@ -98,6 +98,38 @@ try:
     ok("Tablet widerrufen -> App darf wieder", tm.app_sperre(db, user(HELENE), BIE2) is None)
     q("UPDATE terminal_geraete SET widerrufen_am = NULL WHERE id = :g", g=gid); db.commit()
 
+    print("1b) Alte App-Offline-Stempel (Handy-Zeit vor 02.12. 09:30, Schicht bis 01.12.) werden noch angenommen")
+    T9 = q("SELECT id FROM employees WHERE personal_nr = 'T9999'").scalar()
+    alt_t9 = q("SELECT count(*) FROM time_entries WHERE employee_id = :e AND check_in::date = '2026-12-01'", e=T9).scalar()
+    g25 = q("""INSERT INTO terminal_geraete (object_id, name, token_hash, zuletzt_gesehen) VALUES (25, 'Test-Tablet Alt', :h, now())
+               RETURNING id""", h=secrets.token_hex(32)).scalar()
+    db.commit()
+    try:
+        tk9 = token(mail(T9))
+        cid = "alt-" + secrets.token_hex(6)
+        s, r = api(tk9, "POST", "/time-entries/check-in", {"object_id": 25, "client_id": cid + "-k", "client_timestamp": "2026-12-01T11:55:39Z"})
+        ok("altes Offline-KOMMEN 01.12. 12:55 angenommen", s == 200 and str(r.get("check_in", "")).startswith("2026-12-01T12:55"), f"{s} {r.get('check_in', r.get('detail'))}")
+        s2, r2 = api(tk9, "POST", "/time-entries/check-in", {"object_id": 25, "client_id": cid + "-k", "client_timestamp": "2026-12-01T11:55:39Z"})
+        ok("... nochmal gesendet: kein zweiter Eintrag (Doppelschutz)", s2 == 200 and q("SELECT count(*) FROM time_entries WHERE employee_id = :e AND check_in::date = '2026-12-01'", e=T9).scalar() == alt_t9 + 1)
+        s, r = api(tk9, "POST", "/time-entries/check-out", {"client_id": cid + "-g", "client_timestamp": "2026-12-01T14:59:21Z"})
+        ok("altes Offline-GEHEN 01.12. 15:59 angenommen", s == 200 and str(r.get("check_out", "")).startswith("2026-12-01T15:59"), f"{s} {r.get('check_out', r.get('detail'))}")
+        s, r = api(tk9, "POST", "/time-entries/check-in", {"object_id": 25, "client_id": cid + "-h", "client_timestamp": "2026-12-02T08:10:00Z"})
+        ok("Offline-KOMMEN heute 02.12. 09:10 (vor 09:30, aber Schicht heute): gesperrt", s == 403, s)
+        s, r = api(tk9, "POST", "/time-entries/check-in", {"object_id": 25})
+        ok("KOMMEN ohne Handy-Zeit: gesperrt", s == 403, s)
+        q("INSERT INTO time_entries (employee_id, object_id, check_in) VALUES (:e, 25, now() - interval '5 minutes')", e=T9); db.commit()
+        s, r = api(tk9, "POST", "/time-entries/check-out", {"client_id": cid + "-x", "client_timestamp": "2026-12-01T14:59:21Z"})
+        ok("altes GEHEN 01.12. bei heute offenem Tablet-Eintrag: gesperrt (schliesst nicht die heutige Schicht)", s == 403, s)
+    finally:
+        db.rollback()
+        for (i,) in q("SELECT id FROM time_entries WHERE employee_id = :e AND id > :s", e=T9, s=start).fetchall():
+            q("DELETE FROM km_daily_entries WHERE time_entry_id = :i", i=i)
+            q("DELETE FROM audit_log WHERE entity_type = 'time_entry' AND entity_id = :i", i=i)
+            q("DELETE FROM time_entries WHERE id = :i", i=i)
+        q("DELETE FROM terminal_geraete WHERE id = :g", g=g25)
+        db.commit()
+        ok("T9999 aufgeraeumt", q("SELECT count(*) FROM time_entries WHERE employee_id = :e AND id > :s", e=T9, s=start).scalar() == 0)
+
     print("2) Ausfallmeldung rund um die Uhr")
     nacht = datetime.now().replace(hour=3, minute=0, second=0, microsecond=0)   # keine Schicht um 3 Uhr
     ok("um 3 Uhr keine Schicht an Bie2", not q("""SELECT 1 FROM schedules WHERE object_id = :o AND date = :d

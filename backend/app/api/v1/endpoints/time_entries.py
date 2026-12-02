@@ -618,6 +618,32 @@ def network_status(
     }
 
 
+# Alte App-Offline-Stempel an Objekten mit Tablet: Handy-Zeit vor Einfuehrung der Sperre (02.12.2026 09:30) und Schicht
+# bis 01.12. werden noch angenommen (Drazen 02.12.2026 09:57). Doppelschutz danach wie immer (client_id, stempel_doppelt).
+APP_SPERRE_AB = datetime(2026, 12, 2, 9, 30)
+APP_SPERRE_ALT_BIS = date(2026, 12, 1)
+
+
+def _handy_zeit(data):
+    """Handy-Zeit eines Offline-Stempels (client_timestamp, UTC -> Ortszeit) oder None."""
+    ts = (data or {}).get("client_timestamp")
+    if not ts:
+        return None
+    try:
+        t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if t.tzinfo:
+            import pytz
+            t = t.astimezone(pytz.timezone('Europe/Berlin')).replace(tzinfo=None)
+        return t
+    except (ValueError, TypeError):
+        return None
+
+
+def _alter_offline_stempel(data, schicht_tag):
+    t = _handy_zeit(data)
+    return bool(t and t < APP_SPERRE_AB and schicht_tag and schicht_tag <= APP_SPERRE_ALT_BIS)
+
+
 @router.post("/check-in")
 async def awr_anwesend(
     object_data: dict,
@@ -628,7 +654,9 @@ async def awr_anwesend(
     """Kategorie B - War anwesend Button"""
     # Objekt mit Tablet: KOMMEN nur am Tablet (Drazen 02.12.2026); schon gebuchte Stempel-ID (Wiederholung) bleibt ok
     cid = (object_data or {}).get("client_id")
-    if not (cid and db.query(TimeEntry.id).filter(TimeEntry.client_id == cid).first()):
+    hz = _handy_zeit(object_data)
+    if not (cid and db.query(TimeEntry.id).filter(TimeEntry.client_id == cid).first()) \
+            and not _alter_offline_stempel(object_data, hz.date() if hz else None):
         from app.services.terminal import app_sperre_pruefen
         app_sperre_pruefen(db, current_user, (object_data or {}).get("object_id", 1))
     # Rufe einfach check_in auf
@@ -779,7 +807,7 @@ def check_out(
     employee = db.query(Employee).filter(Employee.user_id == current_user.id).first()
     if employee:
         offen = db.query(TimeEntry).filter(TimeEntry.employee_id == employee.id, TimeEntry.check_out == None).first()
-        if offen:
+        if offen and not _alter_offline_stempel(data, offen.check_in.date() if offen.check_in else None):
             from app.services.terminal import app_sperre_pruefen
             app_sperre_pruefen(db, current_user, offen.object_id)
     return check_out_intern(request, data, current_user, db)
