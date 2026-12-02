@@ -13,6 +13,12 @@ const SHELL = [
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',
+  // Bildschirmschoner Stempel-Tablet: auch ohne Netz (Drazen 02.12.2026)
+  '/terminal-ruhe.html',
+  '/brand/seda24/logo-seda24-weiss.svg',
+  '/brand/seda24/fonts/fonts.css',
+  '/brand/seda24/fonts/poppins-700-latin.woff2',
+  '/brand/seda24/fonts/open-sans-var-latin.woff2',
 ];
 
 const ALL_URLS = SHELL.concat(PRECACHE);
@@ -80,7 +86,9 @@ self.addEventListener('fetch', (event) => {
       const fallback = () => {
         if (done) return;
         done = true;
-        cachedShell().then(resolve);
+        // Bildschirmschoner ohne Netz: eigene gecachte Seite, nicht die App
+        (url.pathname === '/terminal-ruhe.html' ? caches.match('/terminal-ruhe.html', { ignoreSearch: true }) : Promise.resolve(null))
+          .then((res) => res || cachedShell()).then(resolve);
       };
       const timer = setTimeout(fallback, NAV_TIMEOUT_MS);
       fetch(req)

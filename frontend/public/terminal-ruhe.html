@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<!-- Bildschirmschoner fuer das Stempel-Tablet (Fully Kiosk "Screensaver URL"), Drazen 02.12.2026 08:08.
+     Rein statisch: keine API-Anfragen, keine Namen/Kuerzel/Zeiten von Mitarbeitern. Uhr kommt vom Tablet.
+     Logo + Uhr wandern alle 60 Sek. leicht (gegen Einbrennen). Beenden per Beruehrung macht Fully selbst. -->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>SEDA24 Terminal</title>
+<link rel="stylesheet" href="/brand/seda24/fonts/fonts.css">
+<style>
+  html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  /* wie die Terminal-Startseite, aber deutlich dunkler (gedimmt) */
+  body { background: linear-gradient(135deg, #10283f 0%, #0a1a2b 100%); color: #fff;
+    font-family: 'Open Sans', system-ui, sans-serif; cursor: none; }
+  #gruppe { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+    transition: transform 4s ease-in-out; will-change: transform; }
+  #logo { height: 64px; opacity: 0.55; margin-bottom: 34px; }
+  #uhr { font-family: 'Poppins', 'Open Sans', system-ui, sans-serif; font-weight: 700; font-size: 150px; line-height: 1;
+    letter-spacing: -0.01em; color: rgba(255, 255, 255, 0.78); font-variant-numeric: tabular-nums; }
+  #datum { font-size: 28px; color: rgba(255, 255, 255, 0.5); margin-top: 14px; }
+  #tipp { font-size: 20px; color: rgba(255, 255, 255, 0.36); margin-top: 46px; letter-spacing: 0.04em;
+    display: flex; align-items: center; gap: 10px; }
+  #tipp::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: rgba(245, 176, 49, 0.6); }
+  @media (orientation: portrait) { #uhr { font-size: 120px; } #logo { height: 54px; } }
+</style>
+</head>
+<body data-ruhe>
+<div id="gruppe" data-ruhe-gruppe>
+  <img id="logo" src="/brand/seda24/logo-seda24-weiss.svg" alt="SEDA24" draggable="false" data-ruhe-logo>
+  <div id="uhr" data-ruhe-uhr>--:--</div>
+  <div id="datum" data-ruhe-datum></div>
+  <div id="tipp" data-ruhe-tipp>Zum Stempeln tippen</div>
+</div>
+<script>
+(function () {
+  var uhr = document.getElementById('uhr'), datum = document.getElementById('datum'), g = document.getElementById('gruppe');
+  function zwei(n) { return (n < 10 ? '0' : '') + n; }
+  function zeige() {
+    var d = new Date();
+    uhr.textContent = zwei(d.getHours()) + ':' + zwei(d.getMinutes());
+    datum.textContent = d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    setTimeout(zeige, 1000 - d.getMilliseconds() + 20);
+  }
+  // alle 60 Sek. leicht woanders hin (bis 35 % des freien Platzes), weich in 4 Sek.
+  function wandern() {
+    var fx = Math.max(0, (innerWidth - g.offsetWidth) / 2) * 0.35, fy = Math.max(0, (innerHeight - g.offsetHeight) / 2) * 0.35;
+    var x = Math.round((Math.random() * 2 - 1) * fx), y = Math.round((Math.random() * 2 - 1) * fy);
+    g.style.transform = 'translate(calc(-50% + ' + x + 'px), calc(-50% + ' + y + 'px))';
+    g.setAttribute('data-ruhe-pos', x + ',' + y);
+  }
+  zeige();
+  setInterval(wandern, 60000);
+  // Zoom-Sperre (wie Terminal): keine Gesten, kein Doppeltipp-Zoom, kein Kontextmenue
+  ['gesturestart', 'gesturechange', 'gestureend', 'dblclick', 'contextmenu'].forEach(function (t) {
+    document.addEventListener(t, function (e) { e.preventDefault(); }, { passive: false });
+  });
+  document.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchstart', function (e) { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+})();
+</script>
+</body>
+</html>
