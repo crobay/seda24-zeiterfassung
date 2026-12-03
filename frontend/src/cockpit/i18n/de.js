@@ -137,7 +137,7 @@ export default {
     unplanned: 'Woche noch nicht aus der Vorlage geplant ({n} Schichten in der Vorlage)',
     gap_remove: 'Lücke entfernen (nur diese Woche)', gap_remove_hint: 'Nur für diesen Tag nicht nötig – die Vorlage bleibt unverändert, Wiederherstellen jederzeit',
     gap_removed: 'Lücke {tag} {objekt} ({name}) entfernt – nur diese Woche, Vorlage unverändert', gap_restored: 'Lücke {tag} {objekt} ({name}) wiederhergestellt',
-    gap_not_needed: 'nicht nötig', gap_restore: 'Wiederherstellen', gap_removed_title: 'Lücke entfernt (nicht nötig, von {wer}): {objekt} {zeit}', n_not_needed: '{n} nicht nötig',
+    gap_not_needed: 'nicht nötig', gap_restore: 'Wiederherstellen', removed_list_title: 'Entfernte Lücken dieser Woche ({n})', removed_list_hint: 'Nur für diesen Tag nicht nötig – im Plan ausgeblendet, die Vorlage bleibt unverändert.', removed_by: 'entfernt von {wer}', n_not_needed: '{n} nicht nötig',
     gap: 'Lücke', gap_title: 'Offene Lücke: {objekt} {zeit}', gap_reason: '{name}: {grund}', gaps_row: 'Offene Lücken',
     fixum_draft: 'Entwurf: {n} Schichten automatisch aus der Vorlage ({am}). Bitte Lücken füllen und als fertig melden.', fixum_info: '{n} Schichten automatisch aus der Vorlage ({am})', fixum_undo: 'Entwurf zurücknehmen', fixum_undone: 'Automatischer Entwurf zurückgenommen ({am}) – Woche bitte von Hand oder mit „Woche aus Vorlage“ planen',
     status_open: 'Plan offen', status_done: 'Plan fertig', mark_done: 'Als fertig melden', reopen: 'Wieder öffnen',

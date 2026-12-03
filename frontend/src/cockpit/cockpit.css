@@ -756,12 +756,11 @@ button.ck-kpi { font: inherit; color: inherit; width: 100%; }
 
 /* Luecke "nur diese Woche" entfernt (Drazen 03.12.2026): schwach, durchgestrichen, "nicht nötig" + Wiederherstellen.
    Ohne Farbe als einziges Signal (Text + Symbol + Durchstreichung), kein Gruen. */
-.ck-gap.is-verworfen { cursor: default; border-style: dashed; border-color: var(--ck-border); background: transparent; color: var(--ck-text-3); }
-.ck-gap.is-verworfen:hover { background: transparent; }
-.ck-gap.is-verworfen > :not(.ck-gap-wieder) { opacity: .6; }
-.ck-gap.is-verworfen .ck-gap-tag { color: var(--ck-text-3); font-weight: 600; }
-.ck-gap.is-verworfen s { text-decoration-thickness: 1.5px; }
-.ck-gap-wieder { display: flex; width: 100%; justify-content: center; margin-top: 4px; }
-.ck-week-k .ck-gap.is-verworfen { white-space: normal; }
-.ck-week-k .ck-gap-wieder { height: 28px; font-size: 12px; padding: 0 6px; gap: 4px; }
-@media (pointer: coarse) { .ck-gap-wieder, .ck-week-k .ck-gap-wieder { height: 40px; font-size: 14px; } }
+.ck-plan-weg { display: inline-flex; gap: 5px; align-items: center; min-height: 32px; padding: 0 8px; margin: -4px 0; border: 1px solid var(--ck-border);
+  border-radius: 8px; background: transparent; color: var(--ck-text-2); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.ck-plan-weg:hover { background: var(--ck-surface-2, rgba(0,0,0,.04)); color: var(--ck-text); }
+.ck-weg-liste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ck-weg-liste li { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed var(--ck-border); border-radius: 10px; }
+.ck-weg-was { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.ck-weg-liste .ck-btn { flex: none; }
+@media (pointer: coarse) { .ck-plan-weg { min-height: 40px; } .ck-weg-liste .ck-btn { min-height: 44px; } .ck-weg-liste li .ck-btn { width: 100%; justify-content: center; } }

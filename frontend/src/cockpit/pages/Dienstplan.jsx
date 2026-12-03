@@ -50,6 +50,7 @@ export default function Dienstplan() {
   const [kopie, setKopie] = useState(null);     // offener Kopier-Dialog {modus, ...}
   const [ziel, setZiel] = useState(null);       // "Verschieben/Kopieren nach ..." fuer eine Schicht
   const [letzte, setLetzte] = useState(null);   // letzter Kopiervorgang (Rueckgaengig bleibt sichtbar)
+  const [entferntDlg, setEntferntDlg] = useState(false);   // Liste der entfernten ("nicht nötig") Luecken
   const [drag, setDrag] = useState(null);
   const [busy, setBusy] = useState(false);
   const justDragged = useRef(false);
@@ -155,7 +156,10 @@ export default function Dienstplan() {
   const oeffnen = (s) => { if (!justDragged.current && !istAbw(s)) setEdit({ id: s.id }); };
 
   const ungeplant = !!data?.plan?.ungeplant;   // noch nichts aus der Vorlage eingeplant: Hinweis statt einzelner Luecken
-  const tage = (data?.tage || Array.from({ length: 7 }).map((_, i) => ({ tag: '', datum: String(i), schichten: null }))).map((d) => (ungeplant ? { ...d, luecken: [] } : d));
+  // Entfernte Luecken ("nicht nötig") erscheinen nicht im Plan, nur in der Liste hinter "X nicht nötig" (Drazen 04.12.2026 00:05)
+  const entfernt = (data?.tage || []).flatMap((d) => (d.luecken || []).filter((l) => l.verworfen));
+  const tage = (data?.tage || Array.from({ length: 7 }).map((_, i) => ({ tag: '', datum: String(i), schichten: null })))
+    .map((d) => ({ ...d, luecken: ungeplant ? [] : (d.luecken || []).filter((l) => !l.verworfen) }));
   return (
     <>
       <div className="ck-page-head">
@@ -181,7 +185,7 @@ export default function Dienstplan() {
         <button className="ck-btn ck-btn-ghost ck-btn-sm" onClick={() => setClassic(!classic)}><Pencil size={15} />{t('dienstplan.edit_classic')}</button>
       </div>
 
-      {data?.plan && !classic && data.start >= addDays(today, -6) && <PlanStatus p={data.plan} onFertig={fertigMelden} onVorlage={() => setVlDialog(true)} onFixumWeg={rueckgaengig} />}
+      {data?.plan && !classic && data.start >= addDays(today, -6) && <PlanStatus p={data.plan} onFertig={fertigMelden} onVorlage={() => setVlDialog(true)} onFixumWeg={rueckgaengig} onEntfernt={() => setEntferntDlg(true)} />}
 
       {letzte && (
         <div className="ck-callout ck-callout-info" style={{ marginBottom: 16 }} role="status">
@@ -210,12 +214,12 @@ export default function Dienstplan() {
                     onNeu={() => setEdit({ neu: { datum: d.datum, beginn: '', ende: '', employee_id: '', object_id: '', fahrer: true } })}
                     onTagKopieren={() => setKopie({ modus: 'tag', tag: d.datum })}>
                     {d.schichten?.map((s) => <SchichtChip key={s.id} s={{ ...s, datum: d.datum }} onOpen={oeffnen} onZiel={setZiel} farbe={farbeVon(data?.farben, s.object_id)} />)}
-                    {(d.luecken || []).map((l) => <LueckeChip key={`${l.vorlage_id}`} l={l} onOpen={() => setEdit({ neu: { ...vorbelegen('', l.datum, l), employee_id: '' }, luecke: l })} onWieder={wiederherstellen} />)}
+                    {(d.luecken || []).map((l) => <LueckeChip key={`${l.vorlage_id}`} l={l} onOpen={() => setEdit({ neu: { ...vorbelegen('', l.datum, l), employee_id: '' }, luecke: l })} />)}
                   </TagSpalte>))}
               </div>
               <Legende farben={data?.farben} tage={tage} /></>
             ) : <MatrixAnsicht tage={tage} loading={loading} mitarbeiter={aus?.mitarbeiter} heute={today} onOpen={oeffnen} onZiel={setZiel}
-                  onLuecke={(l) => setEdit({ neu: { ...vorbelegen('', l.datum, l), employee_id: '' }, luecke: l })} onWieder={wiederherstellen}
+                  onLuecke={(l) => setEdit({ neu: { ...vorbelegen('', l.datum, l), employee_id: '' }, luecke: l })}
                   onNeu={(datum, eid) => setEdit({ neu: vorbelegen(eid, datum) })} />}
           </div>
           </div>
@@ -226,6 +230,7 @@ export default function Dienstplan() {
           </DragOverlay>
         </DndContext>
       )}
+      {entferntDlg && <EntfernteDialog liste={entfernt} onWieder={wiederherstellen} onClose={() => setEntferntDlg(false)} />}
       {vlDialog && <VorlageWocheDialog woche={wochenStart} onClose={() => setVlDialog(false)}
         onDone={(r, text) => { setVlDialog(false); if (r.start) setStart(r.start); kopiert(r, text); reload(); }} />}
       {edit && <SchichtDialog id={edit.id} neu={edit.neu} luecke={edit.luecke} onWieder={wiederherstellen} onClose={close} onDone={() => { close(); neuLaden(); }}
@@ -320,7 +325,7 @@ function MatrixZelle({ eid, d, children, onNeu }) {
     </td>);
 }
 
-function MatrixAnsicht({ tage, loading, mitarbeiter, heute, onOpen, onZiel, onNeu, onLuecke, onWieder }) {
+function MatrixAnsicht({ tage, loading, mitarbeiter, heute, onOpen, onZiel, onNeu, onLuecke }) {
   const [nurMit, setNurMit] = useState(false);
   const zeilen = useMemo(() => {
     const map = new Map();
@@ -343,7 +348,7 @@ function MatrixAnsicht({ tage, loading, mitarbeiter, heute, onOpen, onZiel, onNe
             {tage.map((d) => <th key={d.datum} scope="col" className={d.datum === heute ? 'is-today' : ''}>{d.tag} <span className="ck-subtle">{fmtDate(d.datum)}</span></th>)}</tr></thead>
           <tbody>{tage.some((d) => (d.luecken || []).length) && (
             <tr className="ck-gap-row"><th scope="row"><CircleDashed size={15} /> {t('plan.gaps_row')}</th>
-              {tage.map((d) => <td key={d.datum}>{(d.luecken || []).map((l) => <LueckeChip key={l.vorlage_id} l={l} onOpen={() => onLuecke(l)} onWieder={onWieder} kompakt />)}</td>)}</tr>)}
+              {tage.map((d) => <td key={d.datum}>{(d.luecken || []).map((l) => <LueckeChip key={l.vorlage_id} l={l} onOpen={() => onLuecke(l)} kompakt />)}</td>)}</tr>)}
             {zeilen.map((z) => (
             <tr key={z.id}><th scope="row"><Link className="ck-link" to={`/cockpit/mitarbeiter/${z.id}`}>{z.name}</Link><span className="ck-subtle">{z.pnr}</span></th>
               {tage.map((d) => (
@@ -578,11 +583,14 @@ export function SchichtDialog({ id, neu, luecke, onWieder, onClose, onDone, onDu
 }
 
 // Status der angezeigten Planwoche: offen/fertig, offene Luecken, Abgabe Freitag 12:00
-function PlanStatus({ p, onFertig, onVorlage, onFixumWeg }) {
+function PlanStatus({ p, onFertig, onVorlage, onFixumWeg, onEntfernt }) {
+  // "X nicht nötig": klein, anklickbar -> Liste der entfernten Luecken mit "Wiederherstellen"
+  const weg = p.verworfen ? <button type="button" className="ck-plan-weg" onClick={onEntfernt} data-verworfen-n
+    aria-haspopup="dialog" title={t('plan.removed_list_hint')}><CircleSlash size={14} />{t('plan.n_not_needed', { n: p.verworfen })}</button> : null;
   if (p.ungeplant && !p.fertig) return (
     <div className="ck-callout ck-plan-status" role="status">
       <Status s="fehlt" label={t('plan.status_open')} />
-      <span className="ck-plan-facts"><span><CircleDashed size={15} />{t('plan.unplanned', { n: p.soll })}</span>
+      <span className="ck-plan-facts"><span><CircleDashed size={15} />{t('plan.unplanned', { n: p.soll })}</span>{weg}
         <span className="ck-subtle">{t('plan.due', { date: fmtDate(p.abgabe.slice(0, 10), { weekday: 'short', day: '2-digit', month: '2-digit' }) })}</span></span>
       <button className="ck-btn ck-btn-sm ck-btn-primary" onClick={onVorlage}><CalendarPlus size={15} />{t('plan.title')}</button>
     </div>);
@@ -591,7 +599,7 @@ function PlanStatus({ p, onFertig, onVorlage, onFixumWeg }) {
     <div className={`ck-callout ck-plan-status${p.fertig ? ' is-done' : ''}`} role="status">
       {p.fertig ? <Status s="approved" label={t('plan.status_done')} /> : <Status s="fehlt" label={t('plan.status_open')} />}
       <span className="ck-plan-facts">
-        <span>{p.luecken ? <CircleDashed size={15} /> : <CheckCircle2 size={15} />}{lu}{p.verworfen ? <span className="ck-subtle" data-verworfen-n> · {t('plan.n_not_needed', { n: p.verworfen })}</span> : null}</span>
+        <span>{p.luecken ? <CircleDashed size={15} /> : <CheckCircle2 size={15} />}{lu}</span>{weg}
         <span>{t('plan.n_shifts', { n: p.schichten })}</span>
         {p.fertig ? <span className="ck-subtle">{t('plan.done_by', { wer: p.gemeldet_von, am: fmtDate(p.gemeldet_am.slice(0, 10)) + ' ' + p.gemeldet_am.slice(11, 16) })}</span>
           : <span className="ck-subtle">{t('plan.due', { date: fmtDate(p.abgabe.slice(0, 10), { weekday: 'short', day: '2-digit', month: '2-digit' }) })}</span>}
@@ -607,17 +615,8 @@ function PlanStatus({ p, onFertig, onVorlage, onFixumWeg }) {
 }
 
 // Offene Luecke (Vorlage-Schicht ohne Besetzung): anklicken = einplanen, Mitarbeiter darauf ziehen = einplanen
-function LueckeChip({ l, onOpen, onWieder, kompakt }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `l|${l.vorlage_id}|${l.datum}`, data: { datum: l.datum, luecke: l }, disabled: !!l.verworfen });
-  // Entfernt ("nur diese Woche"): schwach + durchgestrichen, Text "nicht nötig", Knopf "Wiederherstellen" (auch am Handy gross genug)
-  if (l.verworfen) return (
-    <div className="ck-shift ck-gap is-verworfen" data-luecke={`${l.vorlage_id}|${l.datum}`} data-verworfen={l.verworfen.id}
-      title={t('plan.gap_removed_title', { objekt: l.objekt, zeit: `${l.beginn}–${l.ende}`, wer: l.verworfen.von || '–' })}>
-      <span className="ck-gap-tag"><CircleSlash size={13} />{t('plan.gap_not_needed')}</span>
-      <s className="ck-num">{l.beginn}–{l.ende}</s>{!kompakt ? <> · <s><ObjektMarke id={l.object_id} name={l.objekt} size="xs" /></s></> : <ObjektMarke id={l.object_id} name={l.objekt} ohneName />}
-      <span className="ck-gap-why"><s>{l.name.split(' ')[0]}</s></span>
-      <button className="ck-btn ck-btn-sm ck-gap-wieder" onClick={() => onWieder(l)} data-luecke-wieder><Undo2 size={14} />{t('plan.gap_restore')}</button>
-    </div>);
+function LueckeChip({ l, onOpen, kompakt }) {
+  const { setNodeRef, isOver } = useDroppable({ id: `l|${l.vorlage_id}|${l.datum}`, data: { datum: l.datum, luecke: l } });
   return (
     <button ref={setNodeRef} className={`ck-shift ck-gap${isOver ? ' is-over' : ''}`} data-luecke={`${l.vorlage_id}|${l.datum}`} onClick={onOpen}
       title={t('plan.gap_title', { objekt: l.objekt, zeit: `${l.beginn}–${l.ende}` })}>
@@ -625,6 +624,31 @@ function LueckeChip({ l, onOpen, onWieder, kompakt }) {
       <span className="ck-num">{l.beginn}–{l.ende}</span>{!kompakt ? <> · <ObjektMarke id={l.object_id} name={l.objekt} size="xs" /></> : <ObjektMarke id={l.object_id} name={l.objekt} ohneName />}
       <span className="ck-gap-why">{t('plan.gap_reason', { name: l.name.split(' ')[0], grund: l.grund })}</span>
     </button>);
+}
+
+// Entfernte Luecken der Woche ("nicht nötig", nur dieser Tag, Vorlage unveraendert): Datum, Objekt, Mitarbeiter, Zeit + Wiederherstellen
+function EntfernteDialog({ liste, onWieder, onClose }) {
+  const [busy, setBusy] = useState(null);
+  useEffect(() => { if (!liste.length) onClose(); }, [liste.length]); // eslint-disable-line
+  const wieder = async (l) => { setBusy(l.verworfen.id); await onWieder(l); setBusy(null); };
+  return (
+    <Dialog title={t('plan.removed_list_title', { n: liste.length })} onClose={onClose} footer={<button className="ck-btn" onClick={onClose}>{t('app.close')}</button>}>
+      <p className="ck-subtle" style={{ margin: 0 }}>{t('plan.removed_list_hint')}</p>
+      <ul className="ck-weg-liste" data-entfernt-liste>
+        {liste.map((l) => (
+          <li key={l.verworfen.id} data-entfernt={l.verworfen.id}>
+            <span className="ck-weg-was">
+              <b className="ck-num">{fmtDate(l.datum, { weekday: 'short', day: '2-digit', month: '2-digit' })}</b>
+              <span className="ck-num">{l.beginn}–{l.ende}</span>
+              <ObjektMarke id={l.object_id} name={l.objekt} size="xs" />
+              <span>{l.name}</span>
+              {l.verworfen.von && <span className="ck-subtle">{t('plan.removed_by', { wer: l.verworfen.von })}</span>}
+            </span>
+            <button className="ck-btn ck-btn-sm" disabled={busy === l.verworfen.id} onClick={() => wieder(l)} data-luecke-wieder>
+              <Undo2 size={15} />{t('plan.gap_restore')}</button>
+          </li>))}
+      </ul>
+    </Dialog>);
 }
 
 // Mitarbeiter-Seitenleiste: ziehen auf Tag/Zelle/Luecke oder "+ einplanen" (danach nur noch Speichern)
