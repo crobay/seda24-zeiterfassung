@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, KeyboardSensor, useSensor, useSensors, useDraggable, useDroppable, pointerWithin, rectIntersection } from '@dnd-kit/core';
-import { ChevronLeft, ChevronRight, Car, Pencil, Plus, Trash2, AlertTriangle, Palmtree, Thermometer, Copy, CopyPlus, MoveRight, Undo2, X, CalendarRange, Users, Rows3, Hand, CalendarPlus, CircleDashed, UserPlus, Search, CheckCircle2, RotateCcw, Scale, Pin, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CircleSlash, Car, Pencil, Plus, Trash2, AlertTriangle, Palmtree, Thermometer, Copy, CopyPlus, MoveRight, Undo2, X, CalendarRange, Users, Rows3, Hand, CalendarPlus, CircleDashed, UserPlus, Search, CheckCircle2, RotateCcw, Scale, Pin, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { api, apiError, t, fmtDate, useApi, useApp, SkeletonRows, ErrorBox, Skeleton, Dialog, Zeitfeld, zeitOk, Status, ObjektMarke } from '../core';
 
 const ScheduleTab = lazy(() => import('../../components/ScheduleTab'));
@@ -68,7 +68,7 @@ export default function Dienstplan() {
   const zuLuecken = params.get('luecken') === '1';
   useEffect(() => {
     if (!zuLuecken || !data) return;
-    const alle = document.querySelectorAll('[data-luecke]');
+    const alle = document.querySelectorAll('[data-luecke]:not([data-verworfen])');
     alle.forEach((el) => el.classList.add('is-hervor'));
     if (alle[0]) alle[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [zuLuecken, data]);
@@ -100,9 +100,14 @@ export default function Dienstplan() {
     return { datum, employee_id: String(eid), object_id: v ? String(v.object_id) : '', beginn: v?.beginn || '', ende: v?.ende || '', fahrer: v ? v.fahrer : true };
   };
   const einplanen = (eid) => {
-    const lu = (data?.tage || []).flatMap((d) => d.luecken || [])[0];
+    const lu = (data?.tage || []).flatMap((d) => d.luecken || []).find((l) => !l.verworfen);
     const tag = lu ? lu.datum : ((data?.tage || []).find((d) => d.datum >= today)?.datum || wochenStart);
     setEdit({ neu: vorbelegen(eid, tag, lu) });
+  };
+  // "Lücke entfernen (nur diese Woche)" rueckgaengig: Luecke zaehlt wieder (Vorlage war nie geaendert)
+  const wiederherstellen = async (l) => {
+    try { await api.post(`/dienstplan/luecke/${l.verworfen.id}/wiederherstellen`); toast(t('plan.gap_restored', { tag: `${l.tag} ${l.datum.slice(8, 10)}.${l.datum.slice(5, 7)}.`, objekt: l.objekt, name: l.name.split(' ')[0] })); reload(); }
+    catch (e) { toast(apiError(e), { tone: 'warn' }); reload(); }
   };
   const fertigMelden = async (fertig) => {
     try { await api.post('/dienstplan/fertig', { woche: wochenStart, fertig }); toast(t(fertig ? 'plan.marked_done' : 'plan.reopened')); reload(); }
@@ -205,12 +210,12 @@ export default function Dienstplan() {
                     onNeu={() => setEdit({ neu: { datum: d.datum, beginn: '', ende: '', employee_id: '', object_id: '', fahrer: true } })}
                     onTagKopieren={() => setKopie({ modus: 'tag', tag: d.datum })}>
                     {d.schichten?.map((s) => <SchichtChip key={s.id} s={{ ...s, datum: d.datum }} onOpen={oeffnen} onZiel={setZiel} farbe={farbeVon(data?.farben, s.object_id)} />)}
-                    {(d.luecken || []).map((l) => <LueckeChip key={`${l.vorlage_id}`} l={l} onOpen={() => setEdit({ neu: { ...vorbelegen('', l.datum, l), employee_id: '' } })} />)}
+                    {(d.luecken || []).map((l) => <LueckeChip key={`${l.vorlage_id}`} l={l} onOpen={() => setEdit({ neu: { ...vorbelegen('', l.datum, l), employee_id: '' }, luecke: l })} onWieder={wiederherstellen} />)}
                   </TagSpalte>))}
               </div>
               <Legende farben={data?.farben} tage={tage} /></>
             ) : <MatrixAnsicht tage={tage} loading={loading} mitarbeiter={aus?.mitarbeiter} heute={today} onOpen={oeffnen} onZiel={setZiel}
-                  onLuecke={(l) => setEdit({ neu: { ...vorbelegen('', l.datum, l), employee_id: '' } })}
+                  onLuecke={(l) => setEdit({ neu: { ...vorbelegen('', l.datum, l), employee_id: '' }, luecke: l })} onWieder={wiederherstellen}
                   onNeu={(datum, eid) => setEdit({ neu: vorbelegen(eid, datum) })} />}
           </div>
           </div>
@@ -223,7 +228,7 @@ export default function Dienstplan() {
       )}
       {vlDialog && <VorlageWocheDialog woche={wochenStart} onClose={() => setVlDialog(false)}
         onDone={(r, text) => { setVlDialog(false); if (r.start) setStart(r.start); kopiert(r, text); reload(); }} />}
-      {edit && <SchichtDialog id={edit.id} neu={edit.neu} onClose={close} onDone={() => { close(); neuLaden(); }}
+      {edit && <SchichtDialog id={edit.id} neu={edit.neu} luecke={edit.luecke} onWieder={wiederherstellen} onClose={close} onDone={() => { close(); neuLaden(); }}
         onDuplizieren={(s) => { close(); setKopie({ modus: 'schicht', schicht: s }); }} onZiel={(s) => { close(); setZiel(s); }} />}
       {kopie && <KopierDialog {...kopie} wochenStart={wochenStart} tage={tage} mitarbeiter={aus?.mitarbeiter || []}
         onClose={() => setKopie(null)} onDone={(r, text) => { setKopie(null); kopiert(r, text); reload(); }} />}
@@ -315,7 +320,7 @@ function MatrixZelle({ eid, d, children, onNeu }) {
     </td>);
 }
 
-function MatrixAnsicht({ tage, loading, mitarbeiter, heute, onOpen, onZiel, onNeu, onLuecke }) {
+function MatrixAnsicht({ tage, loading, mitarbeiter, heute, onOpen, onZiel, onNeu, onLuecke, onWieder }) {
   const [nurMit, setNurMit] = useState(false);
   const zeilen = useMemo(() => {
     const map = new Map();
@@ -338,7 +343,7 @@ function MatrixAnsicht({ tage, loading, mitarbeiter, heute, onOpen, onZiel, onNe
             {tage.map((d) => <th key={d.datum} scope="col" className={d.datum === heute ? 'is-today' : ''}>{d.tag} <span className="ck-subtle">{fmtDate(d.datum)}</span></th>)}</tr></thead>
           <tbody>{tage.some((d) => (d.luecken || []).length) && (
             <tr className="ck-gap-row"><th scope="row"><CircleDashed size={15} /> {t('plan.gaps_row')}</th>
-              {tage.map((d) => <td key={d.datum}>{(d.luecken || []).map((l) => <LueckeChip key={l.vorlage_id} l={l} onOpen={() => onLuecke(l)} kompakt />)}</td>)}</tr>)}
+              {tage.map((d) => <td key={d.datum}>{(d.luecken || []).map((l) => <LueckeChip key={l.vorlage_id} l={l} onOpen={() => onLuecke(l)} onWieder={onWieder} kompakt />)}</td>)}</tr>)}
             {zeilen.map((z) => (
             <tr key={z.id}><th scope="row"><Link className="ck-link" to={`/cockpit/mitarbeiter/${z.id}`}>{z.name}</Link><span className="ck-subtle">{z.pnr}</span></th>
               {tage.map((d) => (
@@ -464,7 +469,7 @@ function KopierDialog({ modus, tag, schicht, wochenStart, tage, mitarbeiter, onC
   );
 }
 
-export function SchichtDialog({ id, neu, onClose, onDone, onDuplizieren, onZiel }) {
+export function SchichtDialog({ id, neu, luecke, onWieder, onClose, onDone, onDuplizieren, onZiel }) {
   const { toast } = useApp();
   const [f, setF] = useState(neu || null);
   const { data: aus } = useApi(`/auswahl${f?.datum ? `?datum=${f.datum}` : ''}`);   // mit Tag: wer hat Urlaub/arbeitet schon
@@ -510,6 +515,15 @@ export function SchichtDialog({ id, neu, onClose, onDone, onDuplizieren, onZiel 
     } catch (e) { if (!gestempelt(e, 'save')) setErr(apiError(e)); }
     setBusy(false);
   };
+  // Aus einer offenen Luecke geoeffnet: Luecke nur fuer diesen Tag entfernen, Vorlage bleibt (Drazen 03.12.2026)
+  const lueckeWeg = async () => {
+    setBusy(true); setErr('');
+    try {
+      const r = await api.post('/dienstplan/luecke/verwerfen', { datum: luecke.datum, object_id: luecke.object_id, employee_id: luecke.employee_id });
+      toast(t('plan.gap_removed', { tag: `${luecke.tag} ${luecke.datum.slice(8, 10)}.${luecke.datum.slice(5, 7)}.`, objekt: luecke.objekt, name: luecke.name.split(' ')[0] }), { undo: onWieder ? () => onWieder({ ...luecke, verworfen: r.data.verworfen }) : undefined });
+      onDone();
+    } catch (e) { setErr(apiError(e)); setBusy(false); }
+  };
   const del = async (trotzdem = false) => {
     setBusy(true); setWarnung(null);
     try {
@@ -523,6 +537,8 @@ export function SchichtDialog({ id, neu, onClose, onDone, onDuplizieren, onZiel 
     <Dialog title={id ? t('dienstplan.edit_title') : t('dienstplan.new_title')} onClose={onClose} footer={<>
       {id && (confirmDel ? <button className="ck-btn" style={{ marginRight: 'auto', color: 'var(--ck-warn)', borderColor: 'var(--ck-warn)' }} disabled={busy} onClick={() => del()}><Trash2 size={16} />{t('zeiten.delete_confirm')}</button>
         : <button className="ck-btn ck-btn-ghost" style={{ marginRight: 'auto' }} onClick={() => setConfirmDel(true)}><Trash2 size={16} />{t('zeiten.delete')}</button>)}
+      {!id && luecke && !luecke.verworfen && <button className="ck-btn" style={{ marginRight: 'auto' }} disabled={busy} onClick={lueckeWeg} data-luecke-weg
+        title={t('plan.gap_remove_hint')}><CircleSlash size={16} />{t('plan.gap_remove')}</button>}
       {id && orig && onZiel && <button className="ck-btn" onClick={() => onZiel({ ...orig, objekt: orig.objekt })}><MoveRight size={16} />{t('dnd.menu')}</button>}
       {id && orig && onDuplizieren && <button className="ck-btn" onClick={() => onDuplizieren(orig)}><Copy size={16} />{t('kopie.duplicate')}</button>}
       <button className="ck-btn" onClick={onClose}>{t('app.cancel')}</button>
@@ -575,7 +591,7 @@ function PlanStatus({ p, onFertig, onVorlage, onFixumWeg }) {
     <div className={`ck-callout ck-plan-status${p.fertig ? ' is-done' : ''}`} role="status">
       {p.fertig ? <Status s="approved" label={t('plan.status_done')} /> : <Status s="fehlt" label={t('plan.status_open')} />}
       <span className="ck-plan-facts">
-        <span>{p.luecken ? <CircleDashed size={15} /> : <CheckCircle2 size={15} />}{lu}</span>
+        <span>{p.luecken ? <CircleDashed size={15} /> : <CheckCircle2 size={15} />}{lu}{p.verworfen ? <span className="ck-subtle" data-verworfen-n> · {t('plan.n_not_needed', { n: p.verworfen })}</span> : null}</span>
         <span>{t('plan.n_shifts', { n: p.schichten })}</span>
         {p.fertig ? <span className="ck-subtle">{t('plan.done_by', { wer: p.gemeldet_von, am: fmtDate(p.gemeldet_am.slice(0, 10)) + ' ' + p.gemeldet_am.slice(11, 16) })}</span>
           : <span className="ck-subtle">{t('plan.due', { date: fmtDate(p.abgabe.slice(0, 10), { weekday: 'short', day: '2-digit', month: '2-digit' }) })}</span>}
@@ -591,8 +607,17 @@ function PlanStatus({ p, onFertig, onVorlage, onFixumWeg }) {
 }
 
 // Offene Luecke (Vorlage-Schicht ohne Besetzung): anklicken = einplanen, Mitarbeiter darauf ziehen = einplanen
-function LueckeChip({ l, onOpen, kompakt }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `l|${l.vorlage_id}|${l.datum}`, data: { datum: l.datum, luecke: l } });
+function LueckeChip({ l, onOpen, onWieder, kompakt }) {
+  const { setNodeRef, isOver } = useDroppable({ id: `l|${l.vorlage_id}|${l.datum}`, data: { datum: l.datum, luecke: l }, disabled: !!l.verworfen });
+  // Entfernt ("nur diese Woche"): schwach + durchgestrichen, Text "nicht nötig", Knopf "Wiederherstellen" (auch am Handy gross genug)
+  if (l.verworfen) return (
+    <div className="ck-shift ck-gap is-verworfen" data-luecke={`${l.vorlage_id}|${l.datum}`} data-verworfen={l.verworfen.id}
+      title={t('plan.gap_removed_title', { objekt: l.objekt, zeit: `${l.beginn}–${l.ende}`, wer: l.verworfen.von || '–' })}>
+      <span className="ck-gap-tag"><CircleSlash size={13} />{t('plan.gap_not_needed')}</span>
+      <s className="ck-num">{l.beginn}–{l.ende}</s>{!kompakt ? <> · <s><ObjektMarke id={l.object_id} name={l.objekt} size="xs" /></s></> : <ObjektMarke id={l.object_id} name={l.objekt} ohneName />}
+      <span className="ck-gap-why"><s>{l.name.split(' ')[0]}</s></span>
+      <button className="ck-btn ck-btn-sm ck-gap-wieder" onClick={() => onWieder(l)} data-luecke-wieder><Undo2 size={14} />{t('plan.gap_restore')}</button>
+    </div>);
   return (
     <button ref={setNodeRef} className={`ck-shift ck-gap${isOver ? ' is-over' : ''}`} data-luecke={`${l.vorlage_id}|${l.datum}`} onClick={onOpen}
       title={t('plan.gap_title', { objekt: l.objekt, zeit: `${l.beginn}–${l.ende}` })}>

@@ -368,7 +368,7 @@ def dienstplan(start: str = Query(None), db: Session = Depends(get_db), user=Dep
             "objekt": "Urlaub" if r["object_id"] == OBJ_URLAUB else ("Krank" if r["object_id"] == OBJ_KRANK else r["objekt"]),
             "beginn": _hm(r["start_time"]), "ende": _hm(r["end_time"]), "status": r["status"],
             "fahrer": bool(r["is_driver"]), "object_id": r["object_id"], **_fix_info(r, vl)})
-    for lu in pv.luecken(db, d0, d0 + timedelta(days=6), obj):
+    for lu in pv.luecken(db, d0, d0 + timedelta(days=6), obj, mit_verworfenen=True):   # entfernte: schwach mit "Wiederherstellen"
         tage[(date.fromisoformat(lu["datum"]) - d0).days].setdefault("luecken", []).append(lu)
     # Objektfarben wie in der klassischen Wochenansicht: alle Objekte nach id, Index in deren Farbliste (Drazen 28.11.2026)
     farben = [{"id": r["id"], "name": r["name"], "i": i, "aktiv": bool(r["aktiv"])}
@@ -1971,6 +1971,8 @@ def woche_aus_vorlage(data: dict, db: Session = Depends(get_db), user=Depends(ve
     soll = pv.soll(db, mo, mo + timedelta(days=6), obj)
     if not soll:
         raise HTTPException(400, "Die Vorlage ist leer – bitte zuerst Vorlage anlegen")
+    weg = pv.verworfen_map(db, mo, mo + timedelta(days=6))   # "Lücke entfernen (nur diese Woche)": nicht einplanen
+    soll = [(m, d) for m, d in soll if (d, m["object_id"], m["employee_id"]) not in weg]
     neu = [{"vorlage_id": m["id"], "employee_id": m["employee_id"], "object_id": m["object_id"], "datum": d,
             "start": m["start_time"], "ende": m["end_time"], "fahrer": bool(m["is_driver"])} for m, d in soll]
     plan = _pruefe_neue(db, neu, mo, mo + timedelta(days=6))
@@ -1979,6 +1981,33 @@ def woche_aus_vorlage(data: dict, db: Session = Depends(get_db), user=Depends(ve
         return {**plan, "woche": mo.isoformat(), "vorschau": True}
     r = _anlegen(db, user, plan, "Schicht aus Vorlage")
     return {**r, "woche": mo.isoformat(), "luecken": plan["luecken"]}
+
+
+@router.post("/dienstplan/luecke/verwerfen")
+def luecke_verwerfen(data: dict, db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
+    """Eine offene Luecke nur fuer diesen Tag entfernen ("diese Woche nicht nötig"), Vorlage bleibt (Drazen 03.12.2026)."""
+    from app.services import plan_vorlage as pv
+    try:
+        oid, eid = int(data.get("object_id")), int(data.get("employee_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "object_id und employee_id fehlen")
+    ol_scope.require_object(db, user, oid)
+    r = pv.luecke_verwerfen(db, user, _d(data.get("datum"), "datum"), oid, eid)
+    if not r:
+        raise HTTPException(409, "Hier ist keine offene Lücke (mehr) – bitte neu laden")
+    return r
+
+
+@router.post("/dienstplan/luecke/{vid}/wiederherstellen")
+def luecke_wiederherstellen(vid: int, db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
+    from app.services import plan_vorlage as pv
+    row = _q(db, "SELECT object_id FROM dienstplan_luecke_verworfen WHERE id = :i", i=vid)
+    if row:
+        ol_scope.require_object(db, user, row[0]["object_id"])
+    r = pv.luecke_wiederherstellen(db, user, vid)
+    if not r:
+        raise HTTPException(404, "Entfernte Lücke nicht gefunden (schon wiederhergestellt?)")
+    return r
 
 
 @router.post("/dienstplan/fertig")

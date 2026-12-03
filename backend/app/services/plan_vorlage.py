@@ -5,6 +5,9 @@ Vorlage = Tabelle master_schedule_entries (je MA, Objekt, Wochentag eine Zeit, R
 Eine Luecke ist ein Vorlage-Eintrag, fuer den an dem Tag niemand am Objekt zu der Zeit eingeplant ist
 (z. B. weil die Person Urlaub hat, krank ist oder abgesagt hat). Luecken werden nicht gespeichert,
 sondern immer aus Vorlage + Dienstplan berechnet: wird jemand eingeplant, ist die Luecke weg.
+Eine einzelne Luecke kann "nur diese Woche" entfernt werden (Tabelle dienstplan_luecke_verworfen, je Datum/Objekt/MA,
+Drazen 03.12.2026 17:29): sie zaehlt dann nirgends mehr (Wochenansicht, Plan-Status, Freitags-Erinnerung, Fixum,
+Woche aus Vorlage), die Vorlage bleibt unveraendert, Wiederherstellen jederzeit.
 """
 import json
 import logging
@@ -104,8 +107,20 @@ def _ueberlappt(a0, a1, b0, b1):
     return a0 < b1 and b0 < a1
 
 
-def luecken(db, d0: date, d1: date, obj_ids=None, ab_heute=True):
-    """Offene Luecken: Vorlage-Eintraege, fuer die niemand am Objekt zu der Zeit eingeplant ist."""
+def verworfen_map(db, d0: date, d1: date):
+    """{(datum, object_id, employee_id): {id, von, am}} - aktiv entfernte Luecken ("nur diese Woche") im Zeitraum."""
+    rows = _q(db, """SELECT v.id, v.datum, v.object_id, v.employee_id, v.verworfen_am,
+                            coalesce(e.first_name || ' ' || e.last_name, u.email) AS von
+                       FROM dienstplan_luecke_verworfen v LEFT JOIN users u ON u.id = v.verworfen_von
+                       LEFT JOIN employees e ON e.user_id = u.id
+                      WHERE v.aufgehoben_am IS NULL AND v.datum BETWEEN :a AND :b""", a=d0, b=d1)
+    return {(r["datum"], r["object_id"], r["employee_id"]): {"id": r["id"], "von": r["von"],
+            "am": r["verworfen_am"].isoformat(timespec="minutes")} for r in rows}
+
+
+def luecken(db, d0: date, d1: date, obj_ids=None, ab_heute=True, mit_verworfenen=False):
+    """Offene Luecken: Vorlage-Eintraege, fuer die niemand am Objekt zu der Zeit eingeplant ist.
+    Entfernte Luecken ("nur diese Woche") fehlen; mit_verworfenen=True: dabei, mit "verworfen": {id, von, am}."""
     from app.api.v1.endpoints.cockpit import _abwesend_map
     if ab_heute:
         d0 = max(d0, date.today())
@@ -122,6 +137,7 @@ def luecken(db, d0: date, d1: date, obj_ids=None, ab_heute=True):
         besetzt.setdefault((r["object_id"], r["date"]), []).append(r)
     abw = _abwesend_map(db, d0, d1)
     ab = absagen(db, d0, d1)
+    weg = verworfen_map(db, d0, d1)
 
     # Eins-zu-eins zuordnen (mehrere Personen gleichzeitig im Objekt): erst die eigene Schicht der Person aus der
     # Vorlage, dann jede andere Schicht am Objekt zu der Zeit als Vertretung. Was uebrig bleibt, ist eine Luecke.
@@ -143,11 +159,52 @@ def luecken(db, d0: date, d1: date, obj_ids=None, ab_heute=True):
             continue
         key = (m["employee_id"], d)
         grund = abw.get(key) or ab.get(key) or ("nicht aktiv" if not m["ma_aktiv"] else "nicht eingeplant")
+        v = weg.get((d, m["object_id"], m["employee_id"]))
+        if v and not mit_verworfenen:
+            continue
         out.append({"vorlage_id": m["id"], "datum": d.isoformat(), "tag": WT[d.weekday()], "employee_id": m["employee_id"],
                     "name": m["name"], "object_id": m["object_id"], "objekt": m["objekt"],
                     "beginn": m["start_time"].strftime("%H:%M"), "ende": m["end_time"].strftime("%H:%M"),
-                    "fahrer": bool(m["is_driver"]), "grund": grund})
+                    "fahrer": bool(m["is_driver"]), "grund": grund, **({"verworfen": v} if v else {})})
     return out
+
+
+def luecke_verwerfen(db, user, datum: date, object_id: int, employee_id: int):
+    """Eine offene Luecke nur fuer diesen Tag entfernen (Vorlage bleibt). Gibt die gespeicherte Zeile zurueck."""
+    from app.services.booking_service import log_audit
+    lu = next((l for l in luecken(db, datum, datum, ab_heute=False)
+               if l["object_id"] == object_id and l["employee_id"] == employee_id), None)
+    if not lu:
+        return None
+    vid = db.execute(text("""INSERT INTO dienstplan_luecke_verworfen (datum, object_id, employee_id, vorlage_id, verworfen_von)
+                             VALUES (:d, :o, :e, :v, :u)
+                             ON CONFLICT (datum, object_id, employee_id) WHERE aufgehoben_am IS NULL DO NOTHING RETURNING id"""),
+                     {"d": datum, "o": object_id, "e": employee_id, "v": lu["vorlage_id"], "u": user.id}).scalar()
+    if not vid:
+        return None
+    log_audit(db, user.id, employee_id, "luecke_verworfen", entity_type="dienstplan_luecke", entity_id=vid,
+              new_value={"datum": datum.isoformat(), "object_id": object_id, "employee_id": employee_id, "vorlage_id": lu["vorlage_id"]},
+              details=f"Lücke entfernt (nur diese Woche, Vorlage unverändert): {lu['tag']} {datum.strftime('%d.%m.%Y')} "
+                      f"{lu['objekt']} {lu['beginn']}–{lu['ende']}, {lu['name']}")
+    db.commit()
+    return {**lu, "verworfen": {"id": vid}}
+
+
+def luecke_wiederherstellen(db, user, vid: int):
+    """Entfernte Luecke wieder zaehlen lassen (aufgehoben_am setzen, Zeile bleibt fuer die Nachvollziehbarkeit)."""
+    from app.services.booking_service import log_audit
+    r = _q(db, """SELECT v.id, v.datum, v.object_id, v.employee_id, o.name AS objekt, e.first_name || ' ' || e.last_name AS name
+                    FROM dienstplan_luecke_verworfen v JOIN objects o ON o.id = v.object_id JOIN employees e ON e.id = v.employee_id
+                   WHERE v.id = :i AND v.aufgehoben_am IS NULL""", i=vid)
+    if not r:
+        return None
+    r = r[0]
+    db.execute(text("UPDATE dienstplan_luecke_verworfen SET aufgehoben_am = now(), aufgehoben_von = :u WHERE id = :i"),
+               {"u": user.id, "i": vid})
+    log_audit(db, user.id, r["employee_id"], "luecke_wiederhergestellt", entity_type="dienstplan_luecke", entity_id=vid,
+              details=f"Lücke wiederhergestellt: {WT[r['datum'].weekday()]} {r['datum'].strftime('%d.%m.%Y')} {r['objekt']}, {r['name']}")
+    db.commit()
+    return {"id": vid, "datum": r["datum"].isoformat(), "object_id": r["object_id"], "employee_id": r["employee_id"]}
 
 
 def _fertig_map(db, key=FERTIG_KEY):
@@ -185,15 +242,16 @@ def wochen_status(db, mo: date, obj_ids=None):
     mo = montag(mo)
     so_ = mo + timedelta(days=6)
     f = _fertig_map(db).get(mo.isoformat())
-    lu = luecken(db, mo, so_, obj_ids)
+    alle = luecken(db, mo, so_, obj_ids, mit_verworfenen=True)
+    lu = [l for l in alle if "verworfen" not in l]
     soll_n = len(soll(db, max(mo, date.today()), so_, obj_ids)) if so_ >= date.today() else 0
     n = db.execute(text(f"""SELECT count(*) FROM schedules s JOIN employees e ON e.id = s.employee_id
                             WHERE s.date BETWEEN :a AND :b AND s.status IN ('normal', 'vertretung') AND NOT coalesce(e.is_test, false)
                               AND s.object_id NOT IN ({OBJ_URLAUB}, {OBJ_KRANK})"""), {"a": mo, "b": so_}).scalar()
     abgabe = mo - timedelta(days=7 - ABGABE_TAG)
     return {"woche": mo.isoformat(), "bis": so_.isoformat(), "fertig": bool(f), "gemeldet_von": f and f.get("von"),
-            "gemeldet_am": f and f.get("am"), "luecken": len(lu), "schichten": n, "vorlage": bool(vorlage(db, obj_ids)),
-            "soll": soll_n, "ungeplant": bool(soll_n) and len(lu) == soll_n,   # noch nichts aus der Vorlage eingeplant
+            "gemeldet_am": f and f.get("am"), "luecken": len(lu), "verworfen": len(alle) - len(lu), "schichten": n,
+            "vorlage": bool(vorlage(db, obj_ids)), "soll": soll_n, "ungeplant": bool(soll_n) and len(alle) == soll_n,   # noch nichts aus der Vorlage eingeplant
             "abgabe": f"{abgabe.isoformat()}T{ABGABE_UHR}", "fixum": _fertig_map(db, FIXUM_KEY).get(mo.isoformat())}
 
 
