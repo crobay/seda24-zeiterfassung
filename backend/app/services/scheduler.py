@@ -1043,20 +1043,33 @@ def notify_pending_approvals():
         db.close()
 
 
-def get_scheduled_end_for_entry(employee_id: int, check_in: datetime, db) -> datetime:
-    """Ermittelt Schichtende aus Dienstplan. Fallback: check_in + 8h."""
+def get_scheduled_end_for_entry(employee_id: int, check_in: datetime, db, object_id=None) -> datetime:
+    """Schichtende fuer die Ueberfaellig-Pruefung: Schicht am selben Tag fuer DASSELBE Objekt wie der offene Eintrag
+    (Drazen 07.12.2026 09:46 - vorher irgendeine Schicht des Tages, z. B. Azra Geiger bis 10:30 statt Bie2 bis 13:00).
+    Mehrere Schichten dort: die, in deren Zeit das Kommen faellt (sonst die naechste danach, sonst die letzte).
+    Keine Schicht fuer dieses Objekt (oder Eintrag ohne Objekt): Fallback check_in + 8h."""
     from app.models.models import Schedule
-    schedule = db.query(Schedule).filter(
+    if object_id is None:
+        return check_in + timedelta(hours=8)
+    schichten = db.query(Schedule).filter(
         Schedule.employee_id == employee_id,
+        Schedule.object_id == object_id,
         Schedule.date == check_in.date(),
         Schedule.end_time != None,
-    ).first()
-    if schedule:
-        scheduled_end = datetime.combine(check_in.date(), schedule.end_time)
-        if schedule.start_time and schedule.end_time < schedule.start_time:
-            scheduled_end += timedelta(days=1)
-        return scheduled_end
-    return check_in + timedelta(hours=8)
+    ).order_by(Schedule.start_time).all()
+    if not schichten:
+        return check_in + timedelta(hours=8)
+
+    def zeiten(s):
+        beginn = datetime.combine(check_in.date(), s.start_time or time(0, 0))
+        ende = datetime.combine(check_in.date(), s.end_time)
+        if s.start_time and s.end_time < s.start_time:
+            ende += timedelta(days=1)
+        return beginn, ende
+
+    passend = next((s for s in schichten if zeiten(s)[0] <= check_in <= zeiten(s)[1]), None) \
+        or next((s for s in schichten if zeiten(s)[1] > check_in), None) or schichten[-1]
+    return zeiten(passend)[1]
 
 
 def check_overdue_entries():
@@ -1094,7 +1107,7 @@ def check_overdue_entries():
 
         notified_count = 0
         for entry in open_entries:
-            scheduled_end = get_scheduled_end_for_entry(entry.employee_id, entry.check_in, db)
+            scheduled_end = get_scheduled_end_for_entry(entry.employee_id, entry.check_in, db, entry.object_id)
             overdue_minutes = (now - scheduled_end).total_seconds() / 60
 
             if overdue_minutes >= 60:
