@@ -16,18 +16,11 @@ def auto_book_category_a():
     print(f"\n[{now.strftime('%Y-%m-%d %H:%M:%S')}] Auto-Booking Check...")
     print(f"Wochentag: {current_weekday}, Uhrzeit: {now.strftime('%H:%M')}")
     
-    cat_a_employees = db.query(Employee).filter(Employee.tracking_mode == 'A').all()
-    
-    for emp in cat_a_employees:
-        # Alle Schedules für heute (date-based) - nur echte Dienste,
-        # krank/urlaub/abwesend nicht buchen (wie App-Scheduler)
-        schedules = db.query(Schedule).filter(
-            Schedule.employee_id == emp.id,
-            Schedule.date == now.date(),
-            Schedule.status.in_(['normal', 'vertretung'])
-        ).all()
-        
-        for schedule in schedules:
+    # Automatisch: Zuordnung fuer dieses Objekt auf A oder Grundeinstellung A, nie bei Zuordnung C (Tablet)
+    # - Regel in app/services/auto_kategorie.py (Drazen 07.12.2026 08:38)
+    from app.services import auto_kategorie
+    for schedule in auto_kategorie.schichten(db, now.date()):
+            emp = schedule.employee
             # Schicht vorbei?
             end_dt = now.replace(hour=schedule.end_time.hour, minute=schedule.end_time.minute, second=0, microsecond=0)
             
@@ -53,9 +46,8 @@ def auto_book_category_a():
                         print(f"Festgehalt {emp.personal_nr} {schedule.date}: keine Werktags-Automatik")
                         continue
 
-                    # Kleine Variation
-                    start_var = random.randint(-3, 3)
-                    end_var = random.randint(0, 2)
+                    # Zufall +-1..2 Min, nie glatt; gebucht werden die vollen Planstunden (Drazen 07.12.2026 08:40)
+                    start_var, end_var = auto_kategorie.minuten()
                     
                     check_in = now.replace(hour=schedule.start_time.hour, minute=schedule.start_time.minute) + timedelta(minutes=start_var)
                     check_out = end_dt + timedelta(minutes=end_var)

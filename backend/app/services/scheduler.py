@@ -331,6 +331,12 @@ def check_shift_endings():
                 logger.info(f"check_shift_endings: {emp_name} Schedule {sched.id} - "
                            f"C-Zuweisung Objekt {sched.object_id}, keine shift_confirm-Abfrage")
                 continue
+            # A-Zuweisung fuer dieses Objekt: wird automatisch gebucht, keine "Warst du da?"-Abfrage (Drazen 07.12.2026)
+            from app.services import auto_kategorie
+            if auto_kategorie.zuordnung(db, sched.employee_id, sched.object_id) == 'A':
+                logger.info(f"check_shift_endings: {emp_name} Schedule {sched.id} - "
+                           f"A-Zuweisung Objekt {sched.object_id}, automatische Buchung, keine shift_confirm-Abfrage")
+                continue
 
             # Notification erstellen (Browser-Push deaktiviert, wird pending_telegram)
             result = push_service.send_shift_confirmation(db, sched.employee_id, sched.id)
@@ -432,7 +438,7 @@ def auto_book_category_a():
     """
     Alle 5 Minuten: Auto-Booking fuer Kategorie-A-Mitarbeiter.
     Erstellt automatisch Buchungen basierend auf dem Dienstplan
-    mit zufaelliger Zeitvariation (+-2-3 Min) fuer GDPR.
+    mit zufaelliger Zeitvariation (+-1..2 Min, nie glatt), gebucht werden die vollen Planstunden.
     """
     import random
     db = SessionLocal()
@@ -440,15 +446,10 @@ def auto_book_category_a():
         now = datetime.now()
         today = now.date()
 
-        # Finde Kategorie-A Schichten die geendet haben
-        schedules = db.query(Schedule).join(
-            Employee, Schedule.employee_id == Employee.id
-        ).filter(
-            Employee.tracking_mode == 'A',
-            Employee.is_active == True,
-            Schedule.date == today,
-            Schedule.status.in_(['normal', 'vertretung']),
-        ).all()
+        # Automatisch gebuchte Schichten: Zuordnung fuer dieses Objekt auf A oder Grundeinstellung A,
+        # nie bei Zuordnung C (Tablet) - gleiche Regel wie das Cron-Skript (Drazen 07.12.2026 08:38)
+        from app.services import auto_kategorie
+        schedules = auto_kategorie.schichten(db, today)
 
         for sched in schedules:
             if not sched.end_time:
@@ -482,9 +483,8 @@ def auto_book_category_a():
                 logger.info(f"Sonntag D0002 {sched.date}: {res}")
                 continue
 
-            # Randomisierung +-2-3 Min
-            start_var = random.randint(-3, 2)
-            end_var = random.randint(-2, 3)
+            # Zufall +-1..2 Min, nie glatt; gebucht werden die vollen Planstunden (Drazen 07.12.2026 08:40)
+            start_var, end_var = auto_kategorie.minuten()
 
             check_in = datetime.combine(today, sched.start_time) + timedelta(minutes=start_var)
             check_out = datetime.combine(today, sched.end_time) + timedelta(minutes=end_var)
