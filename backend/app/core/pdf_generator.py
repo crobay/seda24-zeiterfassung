@@ -9,6 +9,7 @@ from typing import List, Dict, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.models.models import TimeEntry, Employee, Object, User
+from app.services.buchung_art import ist_krank_lohn
 
 
 class PDFGenerator:
@@ -146,7 +147,9 @@ class PDFGenerator:
                 'amount': round(amount, 2),
                 'type': entry_type,
                 'pause_minutes': pause_minutes,
-                'service_type': entry.service_type
+                'service_type': entry.service_type,
+                # Lohnfortzahlung Krank (Lohnart 7, ab 12/2026) getrennt ausweisen - Drazen 08.12.2026
+                'lohnfortzahlung': entry_type == 'krank' and ist_krank_lohn(entry.service_type, entry.check_in.date()),
             })
 
         return result
@@ -158,12 +161,18 @@ class PDFGenerator:
         urlaubstage = 0
         urlaub_amount = 0
         kranktage = 0
+        krank_hours = 0
+        krank_amount = 0
         arbeitstage = 0
         
         for e in entries:
             if e['type'] == 'urlaub':
                 urlaubstage += 1
                 urlaub_amount += e['amount']
+            elif e['type'] == 'krank' and e.get('lohnfortzahlung'):
+                kranktage += 1
+                krank_hours += e['hours']
+                krank_amount += e['amount']
             elif e['type'] == 'krank':
                 kranktage += 1
                 work_amount += e['amount']  # Krankengeld auch zählen
@@ -178,8 +187,10 @@ class PDFGenerator:
             'urlaubstage': urlaubstage,
             'urlaub_amount': round(urlaub_amount, 2),
             'kranktage': kranktage,
+            'krank_hours': round(krank_hours, 2),
+            'krank_amount': round(krank_amount, 2),
             'arbeitstage': arbeitstage,
-            'gesamt_brutto': round(work_amount + urlaub_amount, 2)
+            'gesamt_brutto': round(work_amount + urlaub_amount + krank_amount, 2)
         }
     
     def _get_kilometer_entries(self, employee_id: int, year: int, month: int) -> List[Dict]:
@@ -256,6 +267,13 @@ class PDFGenerator:
                 pause_cell = "-"
                 stunden = "-"
                 lohn_h = "-"
+            elif e['type'] == 'krank' and e.get('lohnfortzahlung'):
+                row_class = "krank-row"
+                badge = '<span class="badge badge-krank">Krank – Lohnfortzahlung</span>'
+                zeit = "-"
+                pause_cell = "-"
+                stunden = f"{e['hours']}"
+                lohn_h = f"{e['hourly_rate']:.2f} €"
             elif e['type'] == 'krank':
                 row_class = "krank-row"
                 badge = '<span class="badge badge-krank">Krankheit</span>'
@@ -286,6 +304,9 @@ class PDFGenerator:
                     </tr>
             """
         
+        krank_zeile = (f'<div class="label">Lohnfortzahlung {stats["krank_hours"]:.2f} h · {stats["krank_amount"]:.2f} €</div>'.replace('.', ',')
+                       if stats.get('krank_hours') else '')
+
         # Komplettes HTML (aus unserer Vorlage)
         html = f"""<!DOCTYPE html>
 <html lang="de">
@@ -390,7 +411,7 @@ class PDFGenerator:
             <div class="divider"></div>
             <div class="highlight-item">
                 <div class="label">🤒 Krankheitstage</div>
-                <div class="value">{stats['kranktage']} Tag{'e' if stats['kranktage'] != 1 else ''}</div>
+                <div class="value">{stats['kranktage']} Tag{'e' if stats['kranktage'] != 1 else ''}</div>{krank_zeile}
             </div>
             <div class="divider"></div>
             <div class="highlight-item">

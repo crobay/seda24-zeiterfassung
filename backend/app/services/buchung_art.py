@@ -5,6 +5,7 @@ Nichts Neues: Art = time_entries.service_type, Satz = time_entries.hourly_rate, 
 den Lexware-Lohnarten im Monatsabschluss). KM ueber time_entries.calculate_and_save_km (weiteste Fahrt des Tages).
 Arten wie in der alten Ansicht/App; Satz je Art vorbelegt, im Dialog ueberschreibbar (Drazen 25.11.2026 12:20).
 """
+from datetime import date
 from sqlalchemy import text
 
 UNTERHALT = "Unterhaltsreinigung"
@@ -15,6 +16,19 @@ ART_FEHLER = "Art: Unterhalts-, Grund-, Sonder- oder Fensterreinigung"
 SONDERSATZ_STANDARD = 20.0
 FENSTER = "Fensterreinigung"
 FENSTER_SATZ = 20.0   # Drazen 30.11.2026 21:16: "Fenster sind immer 20. Fertig." - unabhaengig vom Stammblatt/Sondersatz
+
+
+# Lohnfortzahlung Krank (Drazen 08.12.2026 12:22): eigene Buchungsart, Lexware Lohnart 7, Stunden x Stundenlohn.
+# Buchung am Objekt "Krank" (19, nicht als Arbeit im Objekt, kein KM), Art "Krank", Planstunden der Schicht.
+# Erst ab Dezember 2026 getrennt gerechnet - alle Monate davor (Okt/Nov abgeschlossen, Alt-Eintraege 2025) bleiben unveraendert.
+KRANK = "Krank"
+OBJ_KRANK = 19
+KRANK_LOHN_AB = date(2026, 12, 1)
+
+
+def ist_krank_lohn(service_type, tag):
+    """Zaehlt die Buchung als Lohnfortzahlung Krank (Lohnart 7) statt als Arbeitsstunden?"""
+    return service_type == KRANK and tag >= KRANK_LOHN_AB
 
 
 def ist_sonder(service_type):

@@ -3155,7 +3155,8 @@ def _urlaub_betrag(db, employee_id, first_day, last_day):
 
 def _berechne_stunden_split(db, employee_id, first_day, last_day):
     """Berechnet normal/sonder/sonntag/nacht/feiertag Stunden aus TimeEntries."""
-    normal_hours = sonder_hours = sonntag_hours = nacht_hours = feiertag_hours = 0.0
+    from app.services.buchung_art import ist_krank_lohn
+    normal_hours = sonder_hours = sonntag_hours = nacht_hours = feiertag_hours = krank_hours = 0.0
     sonder_amount = 0.0
     entries = db.query(TimeEntry).filter(
         TimeEntry.employee_id == employee_id,
@@ -3169,7 +3170,9 @@ def _berechne_stunden_split(db, employee_id, first_day, last_day):
         hours = entry.billed_hours or (entry.check_out - entry.check_in).total_seconds() / 3600
         entry_date = entry.check_in.date()
         is_sonder = entry.service_type in ('Fensterreinigung', 'Sonderreinigung', 'Grundreinigung')
-        if is_feiertag_bw(entry_date):
+        if ist_krank_lohn(entry.service_type, entry_date):
+            krank_hours += hours   # Lohnfortzahlung (Lohnart 7), keine Arbeits-/Zuschlagsstunden
+        elif is_feiertag_bw(entry_date):
             feiertag_hours += hours
         elif is_sonder:
             sonder_hours += hours
@@ -3194,6 +3197,7 @@ def _berechne_stunden_split(db, employee_id, first_day, last_day):
         "sonntag_hours": round(sonntag_hours, 2),
         "nacht_hours": round(nacht_hours, 2),
         "feiertag_hours": round(feiertag_hours, 2),
+        "krank_hours": round(krank_hours, 2),
     }
 
 
@@ -3224,6 +3228,7 @@ def get_lohn_uebersicht(
         sonntag_hours = split["sonntag_hours"]
         nacht_hours = split["nacht_hours"]
         feiertag_hours = split["feiertag_hours"]
+        krank_hours = split["krank_hours"]
         
         urlaub_schedules = db.query(Schedule).filter(
             Schedule.employee_id == emp.id,
@@ -3243,7 +3248,8 @@ def get_lohn_uebersicht(
         hourly_rate = emp.hourly_rate or 15.50
         normal_amount = normal_hours * hourly_rate
         sonder_amount = sonder_amount_from_entries
-        gesamt = normal_amount + sonder_amount + urlaub_amount
+        krank_amount = krank_hours * hourly_rate   # Lohnfortzahlung: Stunden x Stundenlohn
+        gesamt = normal_amount + sonder_amount + urlaub_amount + krank_amount
         
         # Uebertrag laden
         from app.models.models import MonthlyCarryover
@@ -3266,7 +3272,7 @@ def get_lohn_uebersicht(
             if zk:
                 zeitkonto_data = {
                     "soll_stunden": zk.soll_stunden,
-                    "ist_stunden_normal": zk.ist_stunden_normal or round(normal_hours, 2),
+                    "ist_stunden_normal": zk.ist_stunden_normal or round(normal_hours + krank_hours, 2),
                     "uebertrag_stunden": zk.uebertrag_stunden,
                     "vortrag_stunden": zk.vortrag_stunden,
                     "konto_saldo": zk.konto_saldo,
@@ -3287,10 +3293,10 @@ def get_lohn_uebersicht(
                 ).first()
                 vortrag = prev_zk.konto_saldo if prev_zk else 0.0
                 default_soll = 140.0
-                uebertrag = round(normal_hours - default_soll, 2)
+                uebertrag = round(normal_hours + krank_hours - default_soll, 2)
                 zeitkonto_data = {
                     "soll_stunden": default_soll,
-                    "ist_stunden_normal": round(normal_hours, 2),
+                    "ist_stunden_normal": round(normal_hours + krank_hours, 2),
                     "uebertrag_stunden": uebertrag,
                     "vortrag_stunden": round(vortrag, 2),
                     "konto_saldo": round(vortrag + uebertrag, 2),
@@ -3320,6 +3326,7 @@ def get_lohn_uebersicht(
             normal_hours = 0.0
             normal_amount = _fg_mod.betrag(fg)
             urlaub_amount = 0.0
+            krank_hours = krank_amount = 0.0   # Festgehalt laeuft weiter, keine Lohnart 7
             gesamt = normal_amount + zuschlag + sonder_amount
             zeitkonto_data = None
 
@@ -3332,6 +3339,7 @@ def get_lohn_uebersicht(
             "feiertag_hours": round(feiertag_hours, 2),
             "urlaub_days": urlaub_days, "urlaub_amount": round(urlaub_amount, 2),
             "urlaub_hours": _urlaub_stunden(round(urlaub_amount, 2), hourly_rate),
+            "krank_hours": round(krank_hours, 2), "krank_amount": round(krank_amount, 2),
             "km_amount": round(km_amount, 2), "carryover": round(carryover_amount, 2),
             "gesamt": round(gesamt + carryover_amount, 2),
             "zeitkonto_aktiv": (getattr(emp, 'zeitkonto_aktiv', False) or False) and not fg,
@@ -3513,7 +3521,7 @@ def zeitkonto_abschliessen(
 
     # Ist-Stunden berechnen
     split = _berechne_stunden_split(db, emp_id, first_day, last_day)
-    ist_normal = split["normal_hours"]
+    ist_normal = split["normal_hours"] + split["krank_hours"]   # Krank (Lohnfortzahlung) zaehlt aufs Zeitkonto wie bisher
     ist_sonntag = split["sonntag_hours"]
     ist_nacht = split["nacht_hours"]
     ist_feiertag = split["feiertag_hours"]
@@ -4660,7 +4668,7 @@ def _revert_sick_note(db: Session, note):
         TimeEntry.service_type == 'Krank',
     ).delete(synchronize_session='fetch')
 
-    # Schichten von 'krank' zurueck auf 'normal' setzen
+    # Schichten von 'krank' zurueck auf 'normal' setzen (die schon vorher krank waren, bleiben krank)
     sick_schedules = db.query(Schedule).filter(
         Schedule.employee_id == note.employee_id,
         Schedule.date >= note.start_date,
@@ -4669,7 +4677,8 @@ def _revert_sick_note(db: Session, note):
         Schedule.notes.like(f"%Krankmeldung #{note.id}%"),
     ).all()
     for sched in sick_schedules:
-        sched.status = 'normal'
+        if '(war schon krank)' not in (sched.notes or ''):
+            sched.status = 'normal'
         sched.notes = None
 
 
@@ -4721,98 +4730,55 @@ def get_sick_note_photo(
 
 
 def _process_sick_days(db: Session, note, admin_id: int):
-    """Schichten auf 'krank' setzen + Lohnfortzahlung-TimeEntries erstellen."""
-    from app.models.models import TimeEntry, SickNote
+    """Lohnfortzahlung Krank (Drazen 08.12.2026 12:22): NUR die im Dienstplan geplanten Schichten im AU-Zeitraum,
+    je Schicht eine Buchung "Krank" mit den Planstunden x Stundenlohn (Lohnart 7) - keine "typischen" Tage dazu.
+    Gebucht am Objekt "Krank" (erscheint nicht als Arbeit im Objekt, kein KM); die Schicht bleibt verknuepft (schedule_id).
+    Schichten, die schon vorher auf 'krank' standen (z. B. "Krank melden" mit Vertretung), werden mitbezahlt."""
+    from app.models.models import TimeEntry
+    from app.services.buchung_art import KRANK, OBJ_KRANK
 
     emp = db.query(Employee).filter(Employee.id == note.employee_id).first()
     if not emp:
         return
-
-    # Arbeitstage im Zeitraum ermitteln
-    from app.api.v1.endpoints.vacation import _count_working_days
-    current = note.start_date
-    while current <= note.end_date:
-        # Schicht(en) an diesem Tag
-        day_schedules = db.query(Schedule).filter(
-            Schedule.employee_id == note.employee_id,
-            Schedule.date == current,
-            Schedule.status.in_(['normal', 'vertretung']),
-        ).all()
-
-        for sched in day_schedules:
-            # Schicht auf krank setzen
+    marke = f"Krankmeldung #{note.id}"
+    schichten = db.query(Schedule).filter(
+        Schedule.employee_id == note.employee_id,
+        Schedule.date >= note.start_date, Schedule.date <= note.end_date,
+        Schedule.status.in_(['normal', 'vertretung', 'krank']),
+        or_(Schedule.object_id == None, ~Schedule.object_id.in_([999, OBJ_KRANK])),
+    ).order_by(Schedule.date, Schedule.start_time).all()
+    for sched in schichten:
+        if sched.status == 'krank' and sched.notes and 'Krankmeldung #' in sched.notes and marke not in sched.notes:
+            continue   # gehoert schon zu einer anderen Krankmeldung
+        if sched.status == 'krank':
+            if marke not in (sched.notes or ''):
+                sched.notes = f"{marke} (war schon krank)"
+        else:
             sched.status = 'krank'
-            sched.notes = f"Krankmeldung #{note.id}"
-
-            # Lohnfortzahlung: TimeEntry erstellen mit gleichen Stunden/Rate
-            hours = sched.planned_hours or 0
-            rate = emp.hourly_rate or 15.0
-
-            # Pruefen ob bereits ein Krank-TimeEntry existiert
-            existing = db.query(TimeEntry).filter(
-                TimeEntry.employee_id == note.employee_id,
-                TimeEntry.check_in >= datetime.combine(current, time(0, 0)),
-                TimeEntry.check_in <= datetime.combine(current, time(23, 59)),
-                TimeEntry.notes.like(f"%Krankmeldung #{note.id}%"),
-            ).first()
-
-            if not existing and hours > 0:
-                check_in = datetime.combine(current, sched.start_time or time(8, 0))
-                check_out = datetime.combine(current, sched.end_time or time(16, 0))
-                entry = TimeEntry(
-                    employee_id=note.employee_id,
-                    object_id=sched.object_id,
-                    check_in=check_in,
-                    check_out=check_out,
-                    billed_hours=hours,
-                    hourly_rate=rate,
-                    service_type='Krank',
-                    is_manual_entry=True,
-                    notes=f"Lohnfortzahlung - Krankmeldung #{note.id}",
-                    schedule_id=sched.id,
-                )
-                db.add(entry)
-
-        # Falls keine Schicht an dem Tag aber Arbeitstag: Trotzdem pruefen
-        if not day_schedules:
-            # Check ob es ein normaler Arbeitstag waere
-            past_schedules = db.query(Schedule.weekday).filter(
-                Schedule.employee_id == note.employee_id,
-                Schedule.status.in_(['normal', 'vertretung']),
-            ).distinct().all()
-            working_weekdays = set(wd[0] for wd in past_schedules) if past_schedules else {0,1,2,3,4}
-
-            if current.weekday() in working_weekdays:
-                # Typische Schicht suchen fuer diesen Wochentag
-                typical = db.query(Schedule).filter(
-                    Schedule.employee_id == note.employee_id,
-                    Schedule.weekday == current.weekday(),
-                    Schedule.status.in_(['normal', 'vertretung']),
-                ).order_by(Schedule.date.desc()).first()
-
-                hours = typical.planned_hours if typical else 0
-                rate = emp.hourly_rate or 15.0
-                obj_id = typical.object_id if typical else None
-                start_t = typical.start_time if typical else time(8, 0)
-                end_t = typical.end_time if typical else time(16, 0)
-
-                if hours > 0:
-                    check_in = datetime.combine(current, start_t)
-                    check_out = datetime.combine(current, end_t)
-                    entry = TimeEntry(
-                        employee_id=note.employee_id,
-                        object_id=obj_id,
-                        check_in=check_in,
-                        check_out=check_out,
-                        billed_hours=hours,
-                        hourly_rate=rate,
-                        service_type='Krank',
-                        is_manual_entry=True,
-                        notes=f"Lohnfortzahlung - Krankmeldung #{note.id}",
-                    )
-                    db.add(entry)
-
-        current += timedelta(days=1)
+            sched.notes = marke
+        if not sched.start_time or not sched.end_time:
+            continue
+        if db.query(TimeEntry).filter(TimeEntry.schedule_id == sched.id, TimeEntry.service_type == KRANK).first():
+            continue   # schon bezahlt
+        beginn = datetime.combine(sched.date, sched.start_time)
+        ende = datetime.combine(sched.date, sched.end_time)
+        if ende <= beginn:
+            ende += timedelta(days=1)   # Nachtschicht
+        stunden = sched.planned_hours if sched.planned_hours is not None else (ende - beginn).total_seconds() / 3600
+        if not stunden or stunden <= 0:
+            continue
+        db.add(TimeEntry(
+            employee_id=note.employee_id,
+            object_id=OBJ_KRANK,
+            check_in=beginn,
+            check_out=ende,
+            billed_hours=stunden,
+            hourly_rate=emp.hourly_rate,
+            service_type=KRANK,
+            is_manual_entry=True,
+            notes=f"Lohnfortzahlung - {marke}",
+            schedule_id=sched.id,
+        ))
 
 
 # ========== STAMM-DIENSTPLAN ==========

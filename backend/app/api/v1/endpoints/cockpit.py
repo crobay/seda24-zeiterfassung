@@ -644,11 +644,15 @@ def _erfassung(r):
 
 def _betrag(r, stunden, art):
     """Betrag je Zeile wie die Abrechnung: Grund/Sonder/Fenster Std. x Satz der Buchung, Urlaub = Tagessatz der Buchung,
-    Krank 0 (laeuft ueber die Krankmeldung), sonst Std. x Stammblatt-Satz (Unterhalt, Lexware)."""
+    Krank 0 (laeuft ueber die Krankmeldung) - ab 12/2026 Lohnfortzahlung Std. x Stammblatt-Satz (Lohnart 7, Drazen 08.12.2026),
+    sonst Std. x Stammblatt-Satz (Unterhalt, Lexware)."""
     satz = float(r["hourly_rate"]) if r.get("hourly_rate") is not None else None
     if art == "urlaub":
         return round(satz, 2) if satz and satz > 0 else 0.0
     if art == "krank":
+        from app.services.buchung_art import ist_krank_lohn
+        if r.get("check_in") and ist_krank_lohn(r.get("service_type"), r["check_in"].date()):
+            return round(stunden * float(r.get("stammsatz") or 15.50), 2)
         return 0.0
     if r.get("service_type") in SONDER_ARTEN:
         return round(stunden * (satz if satz is not None else 20.0), 2)
@@ -1407,7 +1411,8 @@ def abrechnung(year: int = Query(...), month: int = Query(...), db: Session = De
     out = [{**r, "bestaetigung": conf.get(r["employee_id"]), "pruefpunkte": pruef.get(r["employee_id"], 0)} for r in rows]
     return {"monat": f"{year}-{month:02d}", "exporttag": exporttag(f"{year}-{month:02d}").isoformat(), "zeilen": out,
             "summe": {k: round(sum((r.get(k) or 0) for r in rows), 2) for k in
-                      ("normal_hours", "sonder_hours", "sonntag_hours", "feiertag_hours", "urlaub_hours", "km_amount", "gesamt")}}
+                      ("normal_hours", "sonder_hours", "sonntag_hours", "feiertag_hours", "urlaub_hours", "krank_hours", "krank_amount",
+                       "km_amount", "gesamt")}}
 
 
 @router.delete("/mitarbeiter/{employee_id}/objekte/{assignment_id}")
