@@ -10,7 +10,7 @@ const LohnUebersichtTab = lazy(() => import('../../pages/LohnUebersichtTab'));
 const AbrechnungenTab = lazy(() => import('../../pages/AbrechnungenTab'));
 const KundenUmsaetzeTab = lazy(() => import('../../pages/KundenUmsaetzeTab'));
 const COLS = [['name', 'abr.c_name', 'l'], ['normal_hours', 'abr.c_hours'], ['sonder_hours', 'abr.c_special'], ['sonntag_hours', 'abr.c_sun'],
-  ['feiertag_hours', 'abr.c_hol'], ['urlaub_hours', 'abr.c_vac'], ['krank_hours', 'abr.c_sick'], ['km_amount', 'abr.c_km'], ['gesamt', 'abr.c_total'], ['bestaetigung', 'abr.c_conf', 'l'], ['pruefpunkte', 'abr.c_checks', 'l']];
+  ['feiertag_hours', 'abr.c_hol'], ['urlaub_hours', 'abr.c_vac'], ['krank_hours', 'abr.c_sick'], ['feiertag_lohn_hours', 'abr.c_holpaid'], ['km_amount', 'abr.c_km'], ['gesamt', 'abr.c_total'], ['bestaetigung', 'abr.c_conf', 'l'], ['pruefpunkte', 'abr.c_checks', 'l']];
 
 function vormonat() { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return { y: d.getFullYear(), m: d.getMonth() + 1 }; }
 const token = () => localStorage.getItem('token') || sessionStorage.getItem('token');
@@ -102,14 +102,14 @@ export default function Abrechnung() {
                 <tr key={r.employee_id}>
                   <td><Link className="ck-link" to={`/cockpit/mitarbeiter/${r.employee_id}`} style={{ fontWeight: 600 }}>{r.name}</Link> <span className="ck-subtle">{r.personal_nr}</span>
                     {r.festgehalt && <span className="ck-tag" style={{ marginLeft: 6 }}>{t('abr.fixed')}</span>}</td>
-                  {['normal_hours', 'sonder_hours', 'sonntag_hours', 'feiertag_hours', 'urlaub_hours', 'krank_hours'].map((k) => <td key={k} className="ck-num" style={{ textAlign: 'right' }}>{r[k] ? fmtNum(r[k], 2) : '–'}</td>)}
+                  {['normal_hours', 'sonder_hours', 'sonntag_hours', 'feiertag_hours', 'urlaub_hours', 'krank_hours', 'feiertag_lohn_hours'].map((k) => <td key={k} className="ck-num" style={{ textAlign: 'right' }}>{r[k] ? fmtNum(r[k], 2) : '–'}</td>)}
                   <td className="ck-num" style={{ textAlign: 'right' }}>{r.km_amount ? `${fmtNum(r.km_amount, 2)} €` : '–'}</td>
                   <td className="ck-num" style={{ textAlign: 'right', fontWeight: 650 }}>{fmtNum(r.gesamt, 2)} €</td>
                   <td>{r.bestaetigung === 'confirmed' ? <Status s="approved" label={t('abr.conf_yes')} /> : r.bestaetigung === 'disputed' ? <Status s="fehlt" label={t('abr.conf_disputed')} /> : <Status s="pending" label={t('abr.conf_open')} />}</td>
                   <td>{r.pruefpunkte ? <Link to={`/cockpit/zeiten?pruef=alle&monat=${ym.y}-${mm}`}><Status s="fehlt" label={t('abr.checks_n', { n: r.pruefpunkte })} /></Link> : <Status s="da" label={t('ls.chk_ok')} />}</td>
                 </tr>))}
                 <tr style={{ fontWeight: 700 }}><td>{t('abr.sum')}</td>
-                  {['normal_hours', 'sonder_hours', 'sonntag_hours', 'feiertag_hours', 'urlaub_hours', 'krank_hours'].map((k) => <td key={k} className="ck-num" style={{ textAlign: 'right' }}>{fmtNum(data.summe[k], 2)}</td>)}
+                  {['normal_hours', 'sonder_hours', 'sonntag_hours', 'feiertag_hours', 'urlaub_hours', 'krank_hours', 'feiertag_lohn_hours'].map((k) => <td key={k} className="ck-num" style={{ textAlign: 'right' }}>{fmtNum(data.summe[k], 2)}</td>)}
                   <td className="ck-num" style={{ textAlign: 'right' }}>{fmtNum(data.summe.km_amount, 2)} €</td><td className="ck-num" style={{ textAlign: 'right' }}>{fmtNum(data.summe.gesamt, 2)} €</td><td /><td /></tr>
               </tbody></table></div>)}
         </section>

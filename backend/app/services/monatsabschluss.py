@@ -44,6 +44,7 @@ LOHNART_KEY = "lexware_lohnarten"
 # Drazen traegt sie aus seinem Lexware-Mandanten ein. Ohne Nummer wird keine Lexware-Datei erzeugt.
 LOHNART_DEFAULT = {"normal": None, "sonder": None, "sonntag": 13, "nacht": 11, "feiertag": 16, "urlaub": 14, "km": None,
                    "krank": 7,   # Lohnfortzahlung Krank (Drazen 08.12.2026 12:22)
+                   "feiertag_lohn": 15,   # Feiertag bezahlt, nicht gearbeitet (Drazen 09.12.2026)
                    "kopfzeile": True, "persnr": "wie_app", "bestaetigt": False,
                    "feiertag_zuschlag": False}   # gearbeitete Feiertagsstunden laufen ueber "normal"; True = zusaetzlich Zuschlag-Zeile
 MONATE = ["", "Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
@@ -126,7 +127,7 @@ def lohnarten_speichern(db, werte: dict, user_id):
     from app.services.booking_service import log_audit
     alt = lohnarten(db)
     neu = {**alt}
-    for k in ("normal", "sonder", "sonntag", "nacht", "feiertag", "urlaub", "krank", "km"):
+    for k in ("normal", "sonder", "sonntag", "nacht", "feiertag", "urlaub", "krank", "feiertag_lohn", "km"):
         if k in werte:
             if werte[k] in (None, ""):
                 neu[k] = None
@@ -168,7 +169,7 @@ def lohnzeilen(db, y, m):
 
 
 def _hat_lohn(r):
-    return any((r.get(k) or 0) for k in ("normal_hours", "sonder_hours", "urlaub_hours", "krank_hours", "km_amount", "gesamt")) or r.get("festgehalt")
+    return any((r.get(k) or 0) for k in ("normal_hours", "sonder_hours", "urlaub_hours", "krank_hours", "feiertag_lohn_hours", "km_amount", "gesamt")) or r.get("festgehalt")
 
 
 # ------------------------------------------------------------------ Schritt 1: Pruefliste
@@ -242,7 +243,8 @@ def pruefliste(db, y, m):
         out.append(_punkt("minijob", "Hast du die Minijob-Grenze geprüft?", None, "Grenze noch nicht hinterlegt – bitte von Hand prüfen"))
 
     krank = _q(db, """SELECT count(DISTINCT (employee_id, check_in::date)) AS n FROM time_entries
-                      WHERE object_id = 19 AND check_in::date BETWEEN :a AND :b""", a=m0, b=m1)[0]["n"]
+                      WHERE object_id = 19 AND coalesce(service_type, '') <> 'Feiertag bezahlt'
+                        AND check_in::date BETWEEN :a AND :b""", a=m0, b=m1)[0]["n"]
     krank_h = sum((r.get("krank_hours") or 0) for r in rows)   # Lohnfortzahlung (Lohnart 7), ab 12/2026
     out.append(_punkt("krank", "Hast du alle Krankmeldungen (AU) und Urlaube eingetragen?", None,
                       f"im System: {krank} Krankheitstag(e)" + (f", {_num(krank_h)} Std. Lohnfortzahlung" if krank_h else "")))
@@ -285,7 +287,7 @@ def _ma_haken_key(eid, art):
 
 
 def _ma_werte(r):
-    return {"stunden": round(sum(r.get(k) or 0 for k in ("normal_hours", "sonder_hours", "feiertag_hours", "urlaub_hours", "krank_hours")), 2),
+    return {"stunden": round(sum(r.get(k) or 0 for k in ("normal_hours", "sonder_hours", "feiertag_hours", "urlaub_hours", "krank_hours", "feiertag_lohn_hours")), 2),
             "km": 0.0 if r["personal_nr"] in OHNE_KM_ANHANG else round(r.get("km_amount") or 0, 2)}
 
 
@@ -360,7 +362,7 @@ def ma_liste(db, y, m, haken=None):
         if null:   # Lohnuebersicht rechnet bei 0 gezaehlten Stunden die Stempeldauer (nur Hinweis, Lohnlogik unveraendert)
             hinweise.append({"rot": True, "text": "0 Std. gezählt, Lohn rechnet die Stempeldauer: " + ", ".join(
                 f"{b['d']:%d.%m.} {b['objekt'] or 'ohne Objekt'} {_num(float(b['dauer_statt_0']))} Std." for b in null)})
-        lohn_h = round(w["stunden"] - (r.get("urlaub_hours") or 0) - (r.get("krank_hours") or 0), 2)
+        lohn_h = round(w["stunden"] - (r.get("urlaub_hours") or 0) - (r.get("krank_hours") or 0) - (r.get("feiertag_lohn_hours") or 0), 2)
         if abs(lohn_h - ist_h - sum(float(b["dauer_statt_0"]) for b in null)) >= 0.01:
             hinweise.append({"rot": True, "text": f"Lohn {_num(lohn_h)} Std. ≠ gebucht {_num(ist_h)} Std."})
         if abs(ist_h - plan_h) >= 1:
@@ -368,7 +370,7 @@ def ma_liste(db, y, m, haken=None):
         ma = {"employee_id": e, "personal_nr": r["personal_nr"], "name": r["name"],
               "normal": round(r.get("normal_hours") or 0, 2), "sonder": round(r.get("sonder_hours") or 0, 2),
               "feiertag": round(r.get("feiertag_hours") or 0, 2), "urlaub": round(r.get("urlaub_hours") or 0, 2),
-              "krank": round(r.get("krank_hours") or 0, 2), "stunden": w["stunden"], "km": w["km"],
+              "krank": round(r.get("krank_hours") or 0, 2), "feiertag_lohn": round(r.get("feiertag_lohn_hours") or 0, 2), "stunden": w["stunden"], "km": w["km"],
               "ohne_km": r["personal_nr"] in OHNE_KM_ANHANG, "plan_h": plan_h, "ist_h": ist_h,
               "geplant_nicht_gebucht": len(fehlt), "kommt_noch": len(kommt), "ohne_plan": len(ohne), "hinweise": hinweise}
         for art in ("stunden", "km"):
@@ -530,6 +532,8 @@ def lexware_zeilen(db, y, m):
                                "sonntag": "Sonntagszuschlag", "feiertag": "Feiertagszuschlag", "urlaub": "Urlaubsstunden"}[bez]))
             if r.get("krank_hours"):   # Lohnfortzahlung Krank: Stunden, Lexware rechnet mit dem Stundenlohn (wie Lohnart 1)
                 out.append((p, n, la["krank"], round(r["krank_hours"], 2), None, "Lohnfortzahlung Krank"))
+            if r.get("feiertag_lohn_hours"):   # Feiertag bezahlt: Stunden, Lexware rechnet mit dem Stundenlohn
+                out.append((p, n, la["feiertag_lohn"], round(r["feiertag_lohn_hours"], 2), None, "Feiertag bezahlt"))
             if r.get("sonder_hours"):
                 satz = round((r.get("sonder_amount") or 0) / r["sonder_hours"], 2) if r["sonder_hours"] else None
                 out.append((p, n, la["sonder"], round(r["sonder_hours"], 2), satz, "Sonderstunden"))

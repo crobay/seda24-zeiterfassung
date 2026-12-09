@@ -107,7 +107,7 @@ def hochrechnung(db, jahr: int, monat: int, jetzt: datetime = None, employee_ids
         urlaub = float(db.execute(text("""SELECT coalesce(sum(greatest(hourly_rate, 0)), 0) FROM time_entries
                                          WHERE employee_id = :e AND service_type = 'Urlaub' AND check_in::date BETWEEN :a AND :b"""),
                                   {"e": e["id"], "a": m0, "b": m1}).scalar())
-        ist = (sp["normal_hours"] + sp["feiertag_hours"] + sp["krank_hours"]) * rate + sp["sonder_amount"] + urlaub   # Lohnfortzahlung zaehlt zum Verdienst
+        ist = (sp["normal_hours"] + sp["feiertag_hours"] + sp["krank_hours"] + sp["feiertag_lohn_hours"]) * rate + sp["sonder_amount"] + urlaub   # Lohnfortzahlung zaehlt zum Verdienst
         # noch geplant: Schichten ab jetzt (heute nur, wenn noch nicht begonnen und nicht gestempelt)
         rest_h = 0.0
         for s in db.execute(text(f"""SELECT s.id, s.date, s.start_time, s.end_time, s.planned_hours FROM schedules s

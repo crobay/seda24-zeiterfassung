@@ -3155,8 +3155,8 @@ def _urlaub_betrag(db, employee_id, first_day, last_day):
 
 def _berechne_stunden_split(db, employee_id, first_day, last_day):
     """Berechnet normal/sonder/sonntag/nacht/feiertag Stunden aus TimeEntries."""
-    from app.services.buchung_art import ist_krank_lohn
-    normal_hours = sonder_hours = sonntag_hours = nacht_hours = feiertag_hours = krank_hours = 0.0
+    from app.services.buchung_art import ist_krank_lohn, ist_feiertag_lohn
+    normal_hours = sonder_hours = sonntag_hours = nacht_hours = feiertag_hours = krank_hours = feiertag_lohn_hours = 0.0
     sonder_amount = 0.0
     entries = db.query(TimeEntry).filter(
         TimeEntry.employee_id == employee_id,
@@ -3172,6 +3172,8 @@ def _berechne_stunden_split(db, employee_id, first_day, last_day):
         is_sonder = entry.service_type in ('Fensterreinigung', 'Sonderreinigung', 'Grundreinigung')
         if ist_krank_lohn(entry.service_type, entry_date):
             krank_hours += hours   # Lohnfortzahlung (Lohnart 7), keine Arbeits-/Zuschlagsstunden
+        elif ist_feiertag_lohn(entry.service_type, entry_date):
+            feiertag_lohn_hours += hours   # bezahlter Feiertag (eigene Lohnart), nicht gearbeitet
         elif is_feiertag_bw(entry_date):
             feiertag_hours += hours
         elif is_sonder:
@@ -3198,6 +3200,7 @@ def _berechne_stunden_split(db, employee_id, first_day, last_day):
         "nacht_hours": round(nacht_hours, 2),
         "feiertag_hours": round(feiertag_hours, 2),
         "krank_hours": round(krank_hours, 2),
+        "feiertag_lohn_hours": round(feiertag_lohn_hours, 2),
     }
 
 
@@ -3229,6 +3232,7 @@ def get_lohn_uebersicht(
         nacht_hours = split["nacht_hours"]
         feiertag_hours = split["feiertag_hours"]
         krank_hours = split["krank_hours"]
+        feiertag_lohn_hours = split["feiertag_lohn_hours"]
         
         urlaub_schedules = db.query(Schedule).filter(
             Schedule.employee_id == emp.id,
@@ -3249,7 +3253,8 @@ def get_lohn_uebersicht(
         normal_amount = normal_hours * hourly_rate
         sonder_amount = sonder_amount_from_entries
         krank_amount = krank_hours * hourly_rate   # Lohnfortzahlung: Stunden x Stundenlohn
-        gesamt = normal_amount + sonder_amount + urlaub_amount + krank_amount
+        feiertag_lohn_amount = feiertag_lohn_hours * hourly_rate   # bezahlter Feiertag: Stunden x Stundenlohn
+        gesamt = normal_amount + sonder_amount + urlaub_amount + krank_amount + feiertag_lohn_amount
         
         # Uebertrag laden
         from app.models.models import MonthlyCarryover
@@ -3272,7 +3277,7 @@ def get_lohn_uebersicht(
             if zk:
                 zeitkonto_data = {
                     "soll_stunden": zk.soll_stunden,
-                    "ist_stunden_normal": zk.ist_stunden_normal or round(normal_hours + krank_hours, 2),
+                    "ist_stunden_normal": zk.ist_stunden_normal or round(normal_hours + krank_hours + feiertag_lohn_hours, 2),
                     "uebertrag_stunden": zk.uebertrag_stunden,
                     "vortrag_stunden": zk.vortrag_stunden,
                     "konto_saldo": zk.konto_saldo,
@@ -3293,10 +3298,10 @@ def get_lohn_uebersicht(
                 ).first()
                 vortrag = prev_zk.konto_saldo if prev_zk else 0.0
                 default_soll = 140.0
-                uebertrag = round(normal_hours + krank_hours - default_soll, 2)
+                uebertrag = round(normal_hours + krank_hours + feiertag_lohn_hours - default_soll, 2)
                 zeitkonto_data = {
                     "soll_stunden": default_soll,
-                    "ist_stunden_normal": round(normal_hours + krank_hours, 2),
+                    "ist_stunden_normal": round(normal_hours + krank_hours + feiertag_lohn_hours, 2),
                     "uebertrag_stunden": uebertrag,
                     "vortrag_stunden": round(vortrag, 2),
                     "konto_saldo": round(vortrag + uebertrag, 2),
@@ -3327,6 +3332,7 @@ def get_lohn_uebersicht(
             normal_amount = _fg_mod.betrag(fg)
             urlaub_amount = 0.0
             krank_hours = krank_amount = 0.0   # Festgehalt laeuft weiter, keine Lohnart 7
+            feiertag_lohn_hours = feiertag_lohn_amount = 0.0   # Festgehalt: Feiertag steckt im Gehalt
             gesamt = normal_amount + zuschlag + sonder_amount
             zeitkonto_data = None
 
@@ -3340,6 +3346,7 @@ def get_lohn_uebersicht(
             "urlaub_days": urlaub_days, "urlaub_amount": round(urlaub_amount, 2),
             "urlaub_hours": _urlaub_stunden(round(urlaub_amount, 2), hourly_rate),
             "krank_hours": round(krank_hours, 2), "krank_amount": round(krank_amount, 2),
+            "feiertag_lohn_hours": round(feiertag_lohn_hours, 2), "feiertag_lohn_amount": round(feiertag_lohn_amount, 2),
             "km_amount": round(km_amount, 2), "carryover": round(carryover_amount, 2),
             "gesamt": round(gesamt + carryover_amount, 2),
             "zeitkonto_aktiv": (getattr(emp, 'zeitkonto_aktiv', False) or False) and not fg,
@@ -3521,7 +3528,7 @@ def zeitkonto_abschliessen(
 
     # Ist-Stunden berechnen
     split = _berechne_stunden_split(db, emp_id, first_day, last_day)
-    ist_normal = split["normal_hours"] + split["krank_hours"]   # Krank (Lohnfortzahlung) zaehlt aufs Zeitkonto wie bisher
+    ist_normal = split["normal_hours"] + split["krank_hours"] + split["feiertag_lohn_hours"]   # Krank/bezahlter Feiertag zaehlen aufs Zeitkonto
     ist_sonntag = split["sonntag_hours"]
     ist_nacht = split["nacht_hours"]
     ist_feiertag = split["feiertag_hours"]

@@ -651,8 +651,10 @@ def _betrag(r, stunden, art):
         return round(satz, 2) if satz and satz > 0 else 0.0
     if art == "krank":
         from app.services.buchung_art import ist_krank_lohn
-        if r.get("check_in") and ist_krank_lohn(r.get("service_type"), r["check_in"].date()):
-            return round(stunden * float(r.get("stammsatz") or 15.50), 2)
+        from app.services.buchung_art import ist_feiertag_lohn
+        if r.get("check_in") and (ist_krank_lohn(r.get("service_type"), r["check_in"].date())
+                                  or ist_feiertag_lohn(r.get("service_type"), r["check_in"].date())):
+            return round(stunden * float(r.get("stammsatz") or 15.50), 2)   # Lohnfortzahlung / Feiertag bezahlt
         return 0.0
     if r.get("service_type") in SONDER_ARTEN:
         return round(stunden * (satz if satz is not None else 20.0), 2)
@@ -674,7 +676,8 @@ def _zeile(r):
         h = (r["check_out"] - r["check_in"]).total_seconds() / 3600
         hint.append(f"0 Std. abgerechnet – Lohn zählt Dauer {h:.2f}".replace(".", ","))
     return {"id": r["id"], "datum": r["check_in"].date().isoformat(), "name": r["name"], "personal_nr": r["personal_nr"],
-            "employee_id": r["employee_id"], "object_id": r["object_id"], "objekt": r["objekt"],
+            "employee_id": r["employee_id"], "object_id": r["object_id"],
+            "objekt": buchung_art.FEIERTAG_BEZAHLT if r["service_type"] == buchung_art.FEIERTAG_BEZAHLT else r["objekt"],
             "kommen": _hm(r["check_in"]), "gehen": _hm(r["check_out"]),
             "check_in": r["check_in"].isoformat(), "check_out": r["check_out"].isoformat() if r["check_out"] else None,
             "gehen_datum": r["check_out"].date().isoformat() if r["check_out"] else None,
@@ -885,6 +888,15 @@ def zeiten_satz(employee_id: int, object_id: int = None, art: str = buchung_art.
 @router.post("/zeiten")
 def zeit_anlegen(data: dict, db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
     from app.api.v1.endpoints.admin import create_manual_booking
+    if (data.get("art") or data.get("service_type")) == buchung_art.FEIERTAG_BEZAHLT:
+        # darf im Voraus gebucht werden (z. B. 26.12. schon im Dezember), sonst gleiche Pruefung wie jede Buchung
+        try:
+            d = date.fromisoformat(data.get("datum") or "")
+        except ValueError:
+            raise HTTPException(400, "Datum angeben")
+        ci, co = _pruefe_zeiten({**data, "datum": (date.today() - timedelta(days=1)).isoformat()})   # nur Uhrzeiten/Dauer
+        ci, co = datetime.combine(d, ci.time()), datetime.combine(d, ci.time()) + (co - ci)
+        return _feiertag_bezahlt_anlegen(db, data, ci, co, user)
     ci, co = _pruefe_zeiten(data)
     if not data.get("employee_id") or not data.get("object_id"):
         raise HTTPException(400, "Mitarbeiter und Objekt angeben")
@@ -914,6 +926,40 @@ def zeit_anlegen(data: dict, db: Session = Depends(get_db), user=Depends(verify_
         calculate_and_save_km(eid, oid, ci.date(), r["id"], db)
         db.commit()
     return zeit(r["id"], db=db, user=user)
+
+
+def _feiertag_bezahlt_anlegen(db, data, ci, co, user):
+    """Feiertag bezahlt, nicht gearbeitet (Drazen 09.12.2026): nur von Hand, nur an gesetzlichen Feiertagen BW.
+    Buchung am Objekt Krank (19, keine Arbeit im Objekt, kein KM), Art "Feiertag bezahlt", Stunden = Kommen-Gehen
+    (die ueblichen Schichtstunden), Satz = Stundenlohn laut Stammblatt; Lexware eigene Lohnart (Standard 15)."""
+    from app.services.holidays_bw import is_feiertag_bw, get_feiertagsname
+    from app.services import festgehalt
+    eid = int(data.get("employee_id") or 0)
+    if not eid:
+        raise HTTPException(400, "Mitarbeiter angeben")
+    if not is_feiertag_bw(ci.date()):
+        raise HTTPException(400, f"{ci.date():%d.%m.%Y} ist kein gesetzlicher Feiertag (BW) – „Feiertag bezahlt“ geht nur an Feiertagen")
+    e = _q(db, "SELECT hourly_rate, first_name || ' ' || last_name AS name FROM employees WHERE id = :i AND is_active", i=eid)
+    if not e:
+        raise HTTPException(400, "Mitarbeiter nicht aktiv")
+    if festgehalt.active_on(db, eid, ci.date()):
+        raise HTTPException(400, "Festgehalt: der Feiertag ist im Gehalt enthalten")
+    if _q(db, "SELECT 1 FROM time_entries WHERE employee_id = :e AND check_in::date = :d AND service_type = :a",
+          e=eid, d=ci.date(), a=buchung_art.FEIERTAG_BEZAHLT):
+        raise HTTPException(409, "Für den Tag ist schon „Feiertag bezahlt“ gebucht")
+    satz = float(e[0]["hourly_rate"] or 15.50)
+    std = round((co - ci).total_seconds() / 3600, 2)
+    tid = db.execute(text("""INSERT INTO time_entries (employee_id, object_id, check_in, check_out, billed_hours, hourly_rate,
+                                    service_type, is_manual_entry, notes)
+                             VALUES (:e, :o, :ci, :co, :h, :s, :a, true, :n) RETURNING id"""),
+                     {"e": eid, "o": OBJ_KRANK, "ci": ci, "co": co, "h": std, "s": satz, "a": buchung_art.FEIERTAG_BEZAHLT,
+                      "n": data.get("notes") or f"Feiertag bezahlt – {get_feiertagsname(ci.date())}"}).scalar()
+    log_audit(db, user.id, eid, "feiertag_bezahlt", entity_type="time_entry", entity_id=tid,
+              new_value={"datum": ci.date().isoformat(), "stunden": std, "satz": satz},
+              details=f"Feiertag bezahlt: {e[0]['name']}, {ci.date():%d.%m.%Y} ({get_feiertagsname(ci.date())}), "
+                      f"{std:.2f} Std. x {satz:.2f} €")
+    db.commit()
+    return zeit(tid, db=db, user=user)
 
 
 @router.delete("/zeiten/{entry_id}")
@@ -1412,7 +1458,7 @@ def abrechnung(year: int = Query(...), month: int = Query(...), db: Session = De
     return {"monat": f"{year}-{month:02d}", "exporttag": exporttag(f"{year}-{month:02d}").isoformat(), "zeilen": out,
             "summe": {k: round(sum((r.get(k) or 0) for r in rows), 2) for k in
                       ("normal_hours", "sonder_hours", "sonntag_hours", "feiertag_hours", "urlaub_hours", "krank_hours", "krank_amount",
-                       "km_amount", "gesamt")}}
+                       "feiertag_lohn_hours", "feiertag_lohn_amount", "km_amount", "gesamt")}}
 
 
 @router.delete("/mitarbeiter/{employee_id}/objekte/{assignment_id}")

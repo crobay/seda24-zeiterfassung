@@ -198,7 +198,8 @@ function MaListe({ monat, p, zu, haken, sofort, busy, reload, toast }) {
               <td className="ck-num">{x.personal_nr}</td>
               <td><Link className="ck-link" to={`/cockpit/zeiten?von=${monat}-01&bis=${monatsende(monat)}&q=${encodeURIComponent(x.personal_nr)}`} title={t('ab.ma_zeiten')}>{x.name}</Link></td>
               <td className="ck-num" style={{ textAlign: 'right' }} title={t('ab.ma_detail', { n: fmtNum(x.normal, 2), s: fmtNum(x.sonder, 2), f: fmtNum(x.feiertag, 2), u: fmtNum(x.urlaub, 2), k: fmtNum(x.krank || 0, 2) })}>{fmtNum(x.stunden, 2)}
-                {x.krank > 0 && <div className="ck-subtle" data-krank>{t('ab.ma_krank', { k: fmtNum(x.krank, 2) })}</div>}</td>
+                {x.krank > 0 && <div className="ck-subtle" data-krank>{t('ab.ma_krank', { k: fmtNum(x.krank, 2) })}</div>}
+                {x.feiertag_lohn > 0 && <div className="ck-subtle" data-feiertag-lohn>{t('ab.ma_feiertag', { k: fmtNum(x.feiertag_lohn, 2) })}</div>}</td>
               <td>{box(x, 'stunden')}{x.haken_stunden_veraltet && <div className="ab-ma-alt">{t('ab.ma_veraltet')}</div>}
                 {x.haken_stunden_entfernt && <div className="ab-ma-alt" data-haken-entfernt>{t('ab.ma_entfernt', { w: x.haken_stunden_entfernt })}</div>}</td>
               <td className="ck-num" style={{ textAlign: 'right' }}>{x.ohne_km ? <span className="ck-subtle">{t('ab.ma_kein_km')}</span> : `${fmtNum(x.km, 2)} €`}</td>
@@ -253,7 +254,7 @@ function Lexware({ monat, data, zu, zipOk, onZip, onDone, toast, reload }) {
         {la && !la.bestaetigt && <div className="ck-callout" data-la-unbestaetigt><AlertTriangle size={18} />{t('ab.la_unconfirmed')}</div>}
         {v.data?.fehlende_lohnarten?.length > 0 && <div className="ck-callout" data-la-fehlt><AlertTriangle size={18} />{t('ab.la_fehlt', { was: v.data.fehlende_lohnarten.join(', ') })}</div>}
         {la && <div className="ab-la">
-          {['normal', 'sonder', 'nacht', 'sonntag', 'feiertag', 'urlaub', 'krank', 'km'].map((k) => (
+          {['normal', 'sonder', 'nacht', 'sonntag', 'feiertag', 'urlaub', 'krank', 'feiertag_lohn', 'km'].map((k) => (
             <label key={k}><span>{t(`ab.la_${k}`)}</span>
               <input className="ck-input ck-num" inputMode="numeric" value={la[k] ?? ''} placeholder={t('ab.la_leer')} disabled={zu} onChange={(e) => setLa({ ...la, [k]: e.target.value.replace(/\D/g, '') })} /></label>))}
           <label><span>{t('ab.la_persnr')}</span>

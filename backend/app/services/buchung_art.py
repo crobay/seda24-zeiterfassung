@@ -31,6 +31,17 @@ def ist_krank_lohn(service_type, tag):
     return service_type == KRANK and tag >= KRANK_LOHN_AB
 
 
+# Feiertag bezahlt, nicht gearbeitet (Drazen 09.12.2026 18:3x): eigene Buchungsart, eigene Lexware-Lohnart (Standard 15),
+# Stunden x Stundenlohn. Wie Krank am Objekt 19 (keine Arbeit im Objekt, kein KM), Art "Feiertag bezahlt".
+# Nur von Hand im Cockpit ("Buchung nachtragen"), nur an gesetzlichen Feiertagen BW - nie automatisch.
+FEIERTAG_BEZAHLT = "Feiertag bezahlt"
+
+
+def ist_feiertag_lohn(service_type, tag):
+    """Zaehlt die Buchung als bezahlter Feiertag (eigene Lohnart) statt als Arbeitsstunden?"""
+    return service_type == FEIERTAG_BEZAHLT and tag >= KRANK_LOHN_AB
+
+
 def ist_sonder(service_type):
     return service_type in SONDER_ARTEN
 

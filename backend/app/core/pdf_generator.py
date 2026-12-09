@@ -9,7 +9,7 @@ from typing import List, Dict, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.models.models import TimeEntry, Employee, Object, User
-from app.services.buchung_art import ist_krank_lohn
+from app.services.buchung_art import ist_krank_lohn, ist_feiertag_lohn
 
 
 class PDFGenerator:
@@ -110,6 +110,8 @@ class PDFGenerator:
             entry_type = 'normal'
             if entry.object_id == 999:
                 entry_type = 'urlaub'
+            elif ist_feiertag_lohn(entry.service_type, entry.check_in.date()):
+                entry_type = 'feiertag_bezahlt'   # Feiertag bezahlt, nicht gearbeitet (eigene Lohnart) - Drazen 09.12.2026
             elif object_name and 'krank' in object_name.lower():
                 entry_type = 'krank'
 
@@ -163,12 +165,17 @@ class PDFGenerator:
         kranktage = 0
         krank_hours = 0
         krank_amount = 0
+        feiertag_lohn_hours = 0
+        feiertag_lohn_amount = 0
         arbeitstage = 0
         
         for e in entries:
             if e['type'] == 'urlaub':
                 urlaubstage += 1
                 urlaub_amount += e['amount']
+            elif e['type'] == 'feiertag_bezahlt':
+                feiertag_lohn_hours += e['hours']
+                feiertag_lohn_amount += e['amount']
             elif e['type'] == 'krank' and e.get('lohnfortzahlung'):
                 kranktage += 1
                 krank_hours += e['hours']
@@ -189,8 +196,10 @@ class PDFGenerator:
             'kranktage': kranktage,
             'krank_hours': round(krank_hours, 2),
             'krank_amount': round(krank_amount, 2),
+            'feiertag_lohn_hours': round(feiertag_lohn_hours, 2),
+            'feiertag_lohn_amount': round(feiertag_lohn_amount, 2),
             'arbeitstage': arbeitstage,
-            'gesamt_brutto': round(work_amount + urlaub_amount + krank_amount, 2)
+            'gesamt_brutto': round(work_amount + urlaub_amount + krank_amount + feiertag_lohn_amount, 2)
         }
     
     def _get_kilometer_entries(self, employee_id: int, year: int, month: int) -> List[Dict]:
@@ -267,6 +276,13 @@ class PDFGenerator:
                 pause_cell = "-"
                 stunden = "-"
                 lohn_h = "-"
+            elif e['type'] == 'feiertag_bezahlt':
+                row_class = "urlaub-row"
+                badge = '<span class="badge badge-urlaub">Feiertag bezahlt</span>'
+                zeit = "-"
+                pause_cell = "-"
+                stunden = f"{e['hours']}"
+                lohn_h = f"{e['hourly_rate']:.2f} €"
             elif e['type'] == 'krank' and e.get('lohnfortzahlung'):
                 row_class = "krank-row"
                 badge = '<span class="badge badge-krank">Krank – Lohnfortzahlung</span>'
@@ -306,6 +322,8 @@ class PDFGenerator:
         
         krank_zeile = (f'<div class="label">Lohnfortzahlung {stats["krank_hours"]:.2f} h · {stats["krank_amount"]:.2f} €</div>'.replace('.', ',')
                        if stats.get('krank_hours') else '')
+        feiertag_zeile = (f'<div class="label">Feiertag bezahlt {stats["feiertag_lohn_hours"]:.2f} h · {stats["feiertag_lohn_amount"]:.2f} €</div>'.replace('.', ',')
+                          if stats.get('feiertag_lohn_hours') else '')
 
         # Komplettes HTML (aus unserer Vorlage)
         html = f"""<!DOCTYPE html>
@@ -401,7 +419,7 @@ class PDFGenerator:
         <div class="highlight-box">
             <div class="highlight-item">
                 <div class="label">🏖️ Urlaubstage</div>
-                <div class="value">{stats['urlaubstage']} Tage</div>
+                <div class="value">{stats['urlaubstage']} Tage</div>{feiertag_zeile}
             </div>
             <div class="divider"></div>
             <div class="highlight-item">

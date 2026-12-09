@@ -13,6 +13,7 @@ const VerspKurz = ({ r, art }) => {
 };
 // Art wie alte Ansicht/App (gleiche gespeicherte Werte); Grund/Sonder/Fenster = Lohnart Sonder
 const ARTEN = ['Unterhaltsreinigung', 'Grundreinigung', 'Sonderreinigung', 'Fensterreinigung'];
+const FEIERTAG_BEZAHLT = 'Feiertag bezahlt';   // nur beim Nachtragen, nur an Feiertagen (Drazen 09.12.2026)
 const LINK = { background: 'none', border: 0, padding: 0, font: 'inherit', color: 'var(--ck-accent-ink)', textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' };
 // Hinweis als ⚠ vorne statt eigener Spalte, Weg kurz (Drazen 29.11.2026 12:56)
 const COLS = [['hinweis', null], ['datum', 'zeiten.date'], ['name', 'zeiten.name'], ['objekt', 'zeiten.object'], ['kommen', 'zeiten.in'], ['gehen', 'zeiten.out'], ['stunden', 'zeiten.hours'], ['service_type', 'zeiten.art_col'], ['hourly_rate', 'zeiten.rate'], ['weg', 'zeiten.way']];
@@ -26,7 +27,7 @@ const FILTER_KEY = 'ck_zeiten_filter';
 const FILTER_LEER = { ma: '', obj: '', art: '', erf: '', typ: '', maName: '', objName: '' };
 // Freies Suchfeld: alle sichtbaren Spalten (Datum, Name/Pers.-Nr., Objekt, Kommen, Gehen, Std., Art, Satz, Weg, Hinweis)
 const suchtext = (r) => [fmtDate(r.datum), r.datum, r.name, r.personal_nr, r.objekt, r.kommen, r.gehen, fmtNum(r.stunden, 2),
-  r.service_type, ART_KURZ[r.service_type], r.buchungsart === 'urlaub' ? 'Urlaub' : r.buchungsart === 'krank' ? 'Krank' : '',
+  r.service_type, ART_KURZ[r.service_type], r.buchungsart === 'urlaub' ? 'Urlaub' : r.service_type === FEIERTAG_BEZAHLT ? FEIERTAG_BEZAHLT : r.buchungsart === 'krank' ? 'Krank' : '',
   r.hourly_rate != null ? fmtNum(r.hourly_rate, 2) : '', r.weg, r.erfassung ? t(`zeiten.erf_${r.erfassung}`) : '', r.hinweis].join(' ').toLowerCase();
 // Gesamt Betrag wie die Abrechnung: Unterhalt = Std. (je MA gerundet) x Stammblatt-Satz, Grund/Sonder/Fenster = Std. x Satz der
 // Buchung, Urlaub = Tagessatz, Krank 0 (laeuft ueber die Krankmeldung)
@@ -236,7 +237,7 @@ function ArtZelle({ r, onDone }) {
   const [busy, setBusy] = useState(false);
   const art = r.service_type && ARTEN.includes(r.service_type) ? r.service_type : 'Unterhaltsreinigung';
   const stop = (e) => e.stopPropagation();
-  if (istFest(r)) return <td className="ck-subtle" data-art={r.id}>{r.fehlt ? '' : r.object_id === 999 ? t('zeiten.art_urlaub') : r.object_id === 19 ? t('zeiten.art_krank') : '–'}</td>;
+  if (istFest(r)) return <td className="ck-subtle" data-art={r.id}>{r.fehlt ? '' : r.object_id === 999 ? t('zeiten.art_urlaub') : r.service_type === FEIERTAG_BEZAHLT ? t('zeiten.art_feiertag') : r.object_id === 19 ? t('zeiten.art_krank') : '–'}</td>;
   const wechseln = async (neu) => {
     setAuf(false);
     if (neu === art) return;
@@ -353,6 +354,7 @@ export function BuchungDialog({ eintrag, neu, onClose, onDone }) {
   const fixed = eintrag?.hinweis?.includes('Gehen vor Kommen');
   const zuLang = dauer != null && dauer > 16;   // gleiche Grenze wie der Server (max. 16 Std.)
   const gesperrt = !!eintrag?.gesperrt;   // abgeschlossener Monat: Server lehnt ab (423), hier gleich sichtbar
+  const feiertag = !eintrag && f.art === FEIERTAG_BEZAHLT;   // ohne Objekt/Satz/KM: Objekt Krank, Stundenlohn, kein KM
 
   const save = async () => {
     setBusy(true); setErr('');
@@ -387,7 +389,7 @@ export function BuchungDialog({ eintrag, neu, onClose, onDone }) {
       {eintrag && !gesperrt && (confirmDel ? <button className="ck-btn" style={{ marginRight: 'auto', color: 'var(--ck-warn)', borderColor: 'var(--ck-warn)' }} disabled={busy} onClick={del}><Trash2 size={16} />{t('zeiten.delete_confirm')}</button>
         : <button className="ck-btn ck-btn-ghost" style={{ marginRight: 'auto' }} onClick={() => setConfirmDel(true)}><Trash2 size={16} />{t('zeiten.delete')}</button>)}
       <button className="ck-btn" onClick={onClose}>{t('app.cancel')}</button>
-      <button className="ck-btn ck-btn-primary" disabled={gesperrt || busy || !eigenOk || zuLang || !f.datum || !zeitOk(f.kommen) || !zeitOk(f.gehen) || (!eintrag && (!f.employee_id || !f.object_id))} onClick={save} data-speichern>{t('app.save')}</button></>}>
+      <button className="ck-btn ck-btn-primary" disabled={gesperrt || busy || !eigenOk || zuLang || !f.datum || !zeitOk(f.kommen) || !zeitOk(f.gehen) || (!eintrag && (!f.employee_id || (!f.object_id && !feiertag)))} onClick={save} data-speichern>{t('app.save')}</button></>}>
       {gesperrt && <div className="ck-callout" data-gesperrt><Lock size={20} style={{ flex: 'none' }} />{t('zeiten.locked')}</div>}
       {fixed && <div className="ck-callout" data-fix-hint><AlertTriangle size={20} style={{ flex: 'none' }} />{t('zeiten.fix_hint', { kommen: fmtDate(eintrag.datum), gehen: fmtDate(eintrag.gehen_datum) })}</div>}
       {zuLang && <div className="ck-callout" data-zu-lang><AlertTriangle size={20} style={{ flex: 'none' }} />{t('zeiten.too_long', { h: fmtNum(dauer, 2) })}</div>}
@@ -395,9 +397,9 @@ export function BuchungDialog({ eintrag, neu, onClose, onDone }) {
         <label className="ck-field">{t('zeiten.name')}
           <select className="ck-input" value={f.employee_id} onChange={set('employee_id')} autoFocus>
             <option value="">{t('ma.choose')}</option>{(aus?.mitarbeiter || []).map((m) => <option key={m.id} value={m.id}>{m.name} · {m.personal_nr}</option>)}</select></label>)}
-      <label className="ck-field">{t('zeiten.object')}
+      {!feiertag && <label className="ck-field">{t('zeiten.object')}
         <select className="ck-input" value={f.object_id} onChange={set('object_id')}>
-          <option value="">{t('ma.choose')}</option>{(aus?.objekte || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+          <option value="">{t('ma.choose')}</option>{(aus?.objekte || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>}
       <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr', gap: 12 }}>
         <label className="ck-field">{t('zeiten.date')}<input type="date" className="ck-input" value={f.datum} onChange={set('datum')} /></label>
         <label className="ck-field">{t('zeiten.in')}<Zeitfeld value={f.kommen} onChange={set('kommen')} data-zeit="kommen" /></label>
@@ -408,7 +410,10 @@ export function BuchungDialog({ eintrag, neu, onClose, onDone }) {
         {zeitQuelle && <span data-buchung-zeitquelle> · {t(`zeiten.vorbelegt_${zeitQuelle}`)}</span>}</div>}
       <label className="ck-field">{t('zeiten.art')}
         <select className="ck-input" value={f.art} onChange={set('art')} data-buchung-art>
-          {ARTEN.map((a) => <option key={a} value={a}>{a}</option>)}</select></label>
+          {ARTEN.map((a) => <option key={a} value={a}>{a}</option>)}
+          {!eintrag && <option value={FEIERTAG_BEZAHLT}>{t('zeiten.art_feiertag_opt')}</option>}</select></label>
+      {feiertag && <div className="ck-callout" data-feiertag-hinweis><AlertTriangle size={18} style={{ flex: 'none' }} />{t('zeiten.feiertag_hint')}</div>}
+      {!feiertag && <>
       <div className="ck-subtle" style={{ marginTop: -6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-buchung-satz>
         {eigen == null ? <>
           {satzAnzeige != null && t('zeiten.satz', { satz: fmtNum(satzAnzeige, 2) })}
@@ -429,7 +434,7 @@ export function BuchungDialog({ eintrag, neu, onClose, onDone }) {
         {t('zeiten.fahrt')}
         {f.fahrt && satz && <span className="ck-subtle" style={{ fontWeight: 400 }}>· {satz.km ? t('zeiten.fahrt_km', { km: fmtNum(satz.km, 1) }) : t('zeiten.fahrt_ohne')}</span>}
         {satz?.fahrer && <span className="ck-subtle" style={{ fontWeight: 400 }}>· {t('zeiten.fahrt_fahrer')}</span>}
-      </label>
+      </label></>}
       <label className="ck-field">{t('zeiten.note')}<input className="ck-input" value={f.notes} onChange={set('notes')} /></label>
       {err && <div className="ck-callout"><AlertTriangle size={18} />{err}</div>}
     </Dialog>
