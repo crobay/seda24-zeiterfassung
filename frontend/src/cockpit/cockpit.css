@@ -764,3 +764,12 @@ button.ck-kpi { font: inherit; color: inherit; width: 100%; }
 .ck-weg-was { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 14px; }
 .ck-weg-liste .ck-btn { flex: none; }
 @media (pointer: coarse) { .ck-plan-weg { min-height: 40px; } .ck-weg-liste .ck-btn { min-height: 44px; } .ck-weg-liste li .ck-btn { width: 100%; justify-content: center; } }
+
+/* Abwesend-Bereich im Dienstplan (Drazen 11.12.2026): unter den Schichten, ohne Schicht-Optik, Wort + Symbol statt Farbe */
+.ck-abw { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--ck-border-strong); display: flex; flex-direction: column; gap: 3px; }
+.ck-abw-head { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ck-text-2, var(--ck-subtle)); }
+.ck-abw-zeile { display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 1.3; color: var(--ck-text-2, inherit); cursor: default; flex-wrap: wrap; }
+.ck-abw-art { font-weight: 700; }
+.ck-abw-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ck-abw-obj { font-size: 11px; opacity: .75; }
+.ck-abw-obj::before { content: '· '; }

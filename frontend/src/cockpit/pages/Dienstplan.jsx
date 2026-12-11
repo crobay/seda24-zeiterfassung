@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, KeyboardSensor, useSensor, useSensors, useDraggable, useDroppable, pointerWithin, rectIntersection } from '@dnd-kit/core';
-import { ChevronLeft, ChevronRight, CircleSlash, Car, Pencil, Plus, Trash2, AlertTriangle, Palmtree, Thermometer, Copy, CopyPlus, MoveRight, Undo2, X, CalendarRange, Users, Rows3, Hand, CalendarPlus, CircleDashed, UserPlus, Search, CheckCircle2, RotateCcw, Scale, Pin, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CircleSlash, Car, Pencil, Plus, Trash2, AlertTriangle, Palmtree, Thermometer, Copy, CopyPlus, MoveRight, Undo2, X, CalendarRange, Users, Rows3, Hand, CalendarPlus, CircleDashed, UserPlus, UserX, CalendarCheck, Search, CheckCircle2, RotateCcw, Scale, Pin, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { api, apiError, t, fmtDate, useApi, useApp, SkeletonRows, ErrorBox, Skeleton, Dialog, Zeitfeld, zeitOk, Status, ObjektMarke } from '../core';
 
 const ScheduleTab = lazy(() => import('../../components/ScheduleTab'));
@@ -11,7 +11,31 @@ const addDays = (isoD, n) => { const d = new Date(isoD + 'T12:00:00'); d.setDate
 export const schichtBody = (x) => ({ employee_id: Number(x.employee_id), object_id: Number(x.object_id), datum: x.datum, beginn: x.beginn, ende: x.ende, fahrer: !!x.fahrer });
 // Ablegen dort, wo Zeiger/Finger ist (nicht nach groesster Ueberdeckung der gezogenen Karte); Tastatur: Ueberdeckung
 export const zielErkennung = (args) => { const p = pointerWithin(args); return p.length ? p : rectIntersection(args); };
-const istAbw = (s) => s.objekt === 'Urlaub' || s.objekt === 'Krank';
+// Urlaub/Krank/Abwesend am Status (Server: s.abwesend) oder Objekt 999/19 - nie wie Arbeit zeigen (Drazen 11.12.2026 13:30)
+const istAbw = (s) => !!s.abwesend || s.objekt === 'Urlaub' || s.objekt === 'Krank';
+const abwArt = (s) => s.abwesend || s.objekt;
+const ABW_ICON = { Urlaub: Palmtree, Krank: Thermometer, Abwesend: UserX, 'Feiertag bezahlt': CalendarCheck };
+// Abwesend-Zeile: Symbol + Wort + Name (+ kleiner Objektname), ohne Uhrzeit, ohne Schicht-Optik, nicht verschiebbar
+function AbwZeile({ art, name, objekt, kompakt }) {
+  const Icon = ABW_ICON[art] || UserX;
+  return (
+    <div className="ck-abw-zeile" data-abw={art}>
+      <Icon size={13} aria-hidden="true" /><b className="ck-abw-art">{t(`dienstplan.abw_${{ Urlaub: 'urlaub', Krank: 'krank', Abwesend: 'abwesend', 'Feiertag bezahlt': 'feiertag' }[art] || 'abwesend'}`)}</b>
+      {!kompakt && <span className="ck-abw-name">{name}</span>}
+      {objekt && <span className="ck-abw-obj">{objekt}</span>}
+    </div>);
+}
+function AbwBereich({ schichten, feiertag, kompakt }) {
+  const abw = (schichten || []).filter(istAbw);
+  if (!abw.length && !(feiertag || []).length) return null;
+  return (
+    <div className="ck-abw" data-abw-bereich>
+      {!kompakt && <div className="ck-abw-head">{t('dienstplan.abw_head')}</div>}
+      {abw.map((s) => <AbwZeile key={s.id} art={abwArt(s)} name={s.name} kompakt={kompakt}
+        objekt={s.objekt !== 'Urlaub' && s.objekt !== 'Krank' ? s.objekt : null} />)}
+      {(feiertag || []).map((f) => <AbwZeile key={`ft${f.employee_id}`} art="Feiertag bezahlt" name={f.name} kompakt={kompakt} />)}
+    </div>);
+}
 // ISO-Kalenderwoche (KW 48 = Woche ab 23.11.2026), Drazen 29.11.2026
 export const isoKw = (isoD) => {
   const d = new Date(isoD + 'T12:00:00');
@@ -213,8 +237,9 @@ export default function Dienstplan() {
                   <TagSpalte key={d.datum} d={d} heute={today} markiert={params.get('tag')} loading={loading}
                     onNeu={() => setEdit({ neu: { datum: d.datum, beginn: '', ende: '', employee_id: '', object_id: '', fahrer: true } })}
                     onTagKopieren={() => setKopie({ modus: 'tag', tag: d.datum })}>
-                    {d.schichten?.map((s) => <SchichtChip key={s.id} s={{ ...s, datum: d.datum }} onOpen={oeffnen} onZiel={setZiel} farbe={farbeVon(data?.farben, s.object_id)} />)}
+                    {d.schichten?.filter((s) => !istAbw(s)).map((s) => <SchichtChip key={s.id} s={{ ...s, datum: d.datum }} onOpen={oeffnen} onZiel={setZiel} farbe={farbeVon(data?.farben, s.object_id)} />)}
                     {(d.luecken || []).map((l) => <LueckeChip key={`${l.vorlage_id}`} l={l} onOpen={() => setEdit({ neu: { ...vorbelegen('', l.datum, l), employee_id: '' }, luecke: l })} />)}
+                    <AbwBereich schichten={d.schichten} feiertag={d.feiertag_bezahlt} />
                   </TagSpalte>))}
               </div>
               <Legende farben={data?.farben} tage={tage} /></>
@@ -254,7 +279,7 @@ function TagSpalte({ d, heute, markiert, loading, onNeu, onTagKopieren, children
           <button className="ck-btn ck-btn-ghost ck-btn-sm ck-btn-icon" style={{ width: 28, height: 28 }} aria-label={`${t('dienstplan.new')} ${d.tag}`} onClick={onNeu}><Plus size={16} /></button>
         </span>}</div>
       {loading || !d.schichten ? <><Skeleton h={44} style={{ marginBottom: 6 }} /><Skeleton h={44} /></> :
-        d.schichten.length === 0 && !(d.luecken || []).length ? <div className="ck-subtle ck-day-empty">{t('dienstplan.empty')}</div> : children}
+        d.schichten.length === 0 && !(d.luecken || []).length && !(d.feiertag_bezahlt || []).length ? <div className="ck-subtle ck-day-empty">{t('dienstplan.empty')}</div> : children}
     </section>
   );
 }
@@ -263,9 +288,7 @@ function SchichtChip({ s, onOpen, onZiel, kompakt, farbe }) {
   const abw = istAbw(s);
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: `s|${s.id}`, data: s, disabled: abw });
   if (farbe) return <SchichtKarte s={s} abw={abw} farbe={farbe} onOpen={onOpen} onZiel={onZiel} drag={{ attributes, listeners, setNodeRef, isDragging }} />;
-  if (abw) return (
-    <div className="ck-shift ck-shift-abw"><b>{kompakt ? '' : s.name}</b>
-      <span className="ck-mini m-info">{s.objekt === 'Urlaub' ? <Palmtree size={13} /> : <Thermometer size={13} />}{s.objekt}</span></div>);
+  if (abw) return <AbwZeile art={abwArt(s)} name={s.name} kompakt={kompakt} objekt={s.objekt !== 'Urlaub' && s.objekt !== 'Krank' ? s.objekt : null} />;
   return (
     <div className={`ck-shift ck-shift-btn ck-drag${isDragging ? ' is-dragging' : ''}`} data-schicht={s.id} ref={setNodeRef} {...attributes} {...listeners}
       role="button" tabIndex={0} aria-roledescription={t('dnd.aria')} onClick={() => onOpen(s)}
@@ -285,11 +308,7 @@ function SchichtChip({ s, onOpen, onZiel, kompakt, farbe }) {
 function SchichtKarte({ s, abw, farbe, onOpen, onZiel, drag }) {
   const { attributes, listeners, setNodeRef, isDragging } = drag;
   const titel = `${s.name} · ${s.objekt} · ${s.beginn}–${s.ende}${s.fahrer ? ` · ${t('dienstplan.driver')}` : ''}`;
-  if (abw) return (
-    <div className="ck-sk ck-sk-abw" title={titel}>
-      <div className="ck-sk-l1"><b>{s.name}</b></div>
-      <div className="ck-sk-l2"><span className="ck-sk-obj">{s.objekt === 'Urlaub' ? <Palmtree size={11} /> : <Thermometer size={11} />} {s.objekt}</span></div>
-    </div>);
+  if (abw) return <AbwZeile art={abwArt(s)} name={s.name} objekt={s.objekt !== 'Urlaub' && s.objekt !== 'Krank' ? s.objekt : null} />;
   return (
     <div className={`ck-sk ck-drag${isDragging ? ' is-dragging' : ''}`} style={{ '--obj': farbe }} data-schicht={s.id} ref={setNodeRef} {...attributes} {...listeners}
       role="button" tabIndex={0} aria-roledescription={t('dnd.aria')} title={titel} onClick={() => onOpen(s)}
@@ -334,6 +353,11 @@ function MatrixAnsicht({ tage, loading, mitarbeiter, heute, onOpen, onZiel, onNe
       if (!map.has(s.employee_id)) map.set(s.employee_id, { id: s.employee_id, name: s.name, pnr: s.personal_nr, s: {} });
       (map.get(s.employee_id).s[d.datum] ||= []).push({ ...s, datum: d.datum });
     }));
+    tage.forEach((d) => (d.feiertag_bezahlt || []).forEach((f) => {
+      if (!map.has(f.employee_id)) map.set(f.employee_id, { id: f.employee_id, name: f.name, pnr: f.personal_nr, s: {} });
+      (map.get(f.employee_id).ft ||= {})[d.datum] = true;
+      map.get(f.employee_id).s[d.datum] ||= [];
+    }));
     return [...map.values()].filter((z) => !nurMit || Object.keys(z.s).length).sort((a, b) => a.name.localeCompare(b.name, 'de'));
   }, [tage, mitarbeiter, nurMit]);
   if (loading && !tage[0]?.schichten) return <div className="ck-card"><SkeletonRows n={6} /></div>;
@@ -353,7 +377,8 @@ function MatrixAnsicht({ tage, loading, mitarbeiter, heute, onOpen, onZiel, onNe
             <tr key={z.id}><th scope="row"><Link className="ck-link" to={`/cockpit/mitarbeiter/${z.id}`}>{z.name}</Link><span className="ck-subtle">{z.pnr}</span></th>
               {tage.map((d) => (
                 <MatrixZelle key={d.datum} eid={z.id} d={d} onNeu={() => onNeu(d.datum, z.id)}>
-                  {(z.s[d.datum] || []).map((s) => <SchichtChip key={s.id} s={s} onOpen={onOpen} onZiel={onZiel} kompakt />)}
+                  {(z.s[d.datum] || []).filter((s) => !istAbw(s)).map((s) => <SchichtChip key={s.id} s={s} onOpen={onOpen} onZiel={onZiel} kompakt />)}
+                  <AbwBereich schichten={z.s[d.datum]} feiertag={z.ft?.[d.datum] ? [{ employee_id: z.id, name: z.name }] : []} kompakt />
                 </MatrixZelle>))}
             </tr>))}</tbody>
         </table>

@@ -347,6 +347,19 @@ def aktion(typ: str, item_id: int, data: dict = None, db: Session = Depends(get_
     raise HTTPException(400, "Unbekannte Aktion")
 
 
+def _abwesend_art(r):
+    """Urlaub/Krank/Abwesend am Status der Schicht (Urlaub/Krankmeldung behalten Objekt + Uhrzeit der Schicht) oder am
+    Objekt 999/19 erkennen (Drazen 11.12.2026 13:30: im Dienstplan nicht wie Arbeit aussehen lassen). None = arbeitet."""
+    st = (r["status"] or "").lower()
+    if st == "urlaub" or r["object_id"] == OBJ_URLAUB:
+        return "Urlaub"
+    if st in ("krank", "krankheit") or r["object_id"] == OBJ_KRANK:
+        return "Krank"
+    if st == "abwesend":
+        return "Abwesend"
+    return None
+
+
 @router.get("/dienstplan")
 def dienstplan(start: str = Query(None), db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
     obj, emp = _scope(db, user)
@@ -367,7 +380,15 @@ def dienstplan(start: str = Query(None), db: Session = Depends(get_db), user=Dep
             "id": r["id"], "name": r["name"], "personal_nr": r["personal_nr"], "employee_id": r["employee_id"],
             "objekt": "Urlaub" if r["object_id"] == OBJ_URLAUB else ("Krank" if r["object_id"] == OBJ_KRANK else r["objekt"]),
             "beginn": _hm(r["start_time"]), "ende": _hm(r["end_time"]), "status": r["status"],
-            "fahrer": bool(r["is_driver"]), "object_id": r["object_id"], **_fix_info(r, vl)})
+            "fahrer": bool(r["is_driver"]), "object_id": r["object_id"], "abwesend": _abwesend_art(r), **_fix_info(r, vl)})
+    # "Feiertag bezahlt" (Buchung, keine Schicht) im Abwesend-Bereich des Tages zeigen (Drazen 11.12.2026 13:30)
+    for r in _q(db, f"""
+        SELECT t.check_in::date AS d, t.employee_id, e.first_name || ' ' || e.last_name AS name, e.personal_nr, t.billed_hours
+          FROM time_entries t JOIN employees e ON e.id = t.employee_id
+         WHERE t.service_type = :ft AND t.check_in::date BETWEEN :a AND :b AND NOT coalesce(e.is_test,false)
+           AND {_flt('t.employee_id', emp)} ORDER BY name""", **_params(obj, emp, a=d0, b=d0 + timedelta(days=6), ft=buchung_art.FEIERTAG_BEZAHLT)):
+        tage[(r["d"] - d0).days].setdefault("feiertag_bezahlt", []).append(
+            {"employee_id": r["employee_id"], "name": r["name"], "personal_nr": r["personal_nr"], "stunden": float(r["billed_hours"] or 0)})
     for lu in pv.luecken(db, d0, d0 + timedelta(days=6), obj, mit_verworfenen=True):   # entfernte: schwach mit "Wiederherstellen"
         tage[(date.fromisoformat(lu["datum"]) - d0).days].setdefault("luecken", []).append(lu)
     # Objektfarben wie in der klassischen Wochenansicht: alle Objekte nach id, Index in deren Farbliste (Drazen 28.11.2026)
