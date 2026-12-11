@@ -315,6 +315,7 @@ export function BuchungDialog({ eintrag, neu, onClose, onDone }) {
   const [fahrtAngefasst, setFahrtAngefasst] = useState(!!eintrag);
   const zeitAngefasst = useRef(!!eintrag || !!neu?.kommen);   // Ref: Antwort darf eine inzwischen getippte Zeit nicht ueberschreiben
   const [zeitQuelle, setZeitQuelle] = useState(null);
+  const [ftVorlage, setFtVorlage] = useState(null);   // Feiertag bezahlt: Vorschlag aus der Vorlage (oder {leer: true})
   const eid = f.employee_id || eintrag?.employee_id;
   useEffect(() => {
     if (!eid) { setSatz(null); return undefined; }
@@ -330,8 +331,10 @@ export function BuchungDialog({ eintrag, neu, onClose, onDone }) {
         // Schicht-Verknuepfung immer passend zu MA/Objekt/Datum, auch wenn die Zeit selbst getippt wurde
         setF((x) => ({ ...x, schedule_id: (neu?.schedule_id && String(x.employee_id) === String(neu.employee_id) && String(x.object_id) === String(neu.object_id)
           && x.datum === neu.datum ? neu.schedule_id : z?.schedule_id) || undefined }));
+        const ft = r.data && f.art === FEIERTAG_BEZAHLT && f.datum;
+        setFtVorlage(ft ? (z || { leer: true }) : null);
         if (!zeitAngefasst.current && z) { setZeitQuelle(z.quelle); setF((x) => ({ ...x, kommen: z.kommen, gehen: z.gehen })); }
-        else if (!zeitAngefasst.current) setZeitQuelle(null);
+        else if (!zeitAngefasst.current) { setZeitQuelle(null); if (ft) setF((x) => ({ ...x, kommen: '', gehen: '' })); }   // ohne Vorlage leer
       })
       .catch(() => aktiv && setSatz(null));
     return () => { aktiv = false; };
@@ -413,6 +416,9 @@ export function BuchungDialog({ eintrag, neu, onClose, onDone }) {
           {ARTEN.map((a) => <option key={a} value={a}>{a}</option>)}
           {!eintrag && <option value={FEIERTAG_BEZAHLT}>{t('zeiten.art_feiertag_opt')}</option>}</select></label>
       {feiertag && <div className="ck-callout" data-feiertag-hinweis><AlertTriangle size={18} style={{ flex: 'none' }} />{t('zeiten.feiertag_hint')}</div>}
+      {feiertag && ftVorlage && (ftVorlage.leer
+        ? <div className="ck-callout" data-feiertag-keine-vorlage><AlertTriangle size={18} style={{ flex: 'none' }} />{t('zeiten.feiertag_keine_vorlage')}</div>
+        : <div className="ck-subtle" style={{ marginTop: -6 }} data-feiertag-vorlage>{t('zeiten.feiertag_vorlage', { h: fmtNum(ftVorlage.stunden, 2), teile: ftVorlage.teile.join(' + ') })}</div>)}
       {!feiertag && <>
       <div className="ck-subtle" style={{ marginTop: -6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-buchung-satz>
         {eigen == null ? <>

@@ -146,6 +146,30 @@ def standardzeit(db, employee_id, object_id, tag):
     return None
 
 
+def feiertag_standardzeit(db, employee_id, tag):
+    """Vorschlag Kommen/Gehen fuer "Feiertag bezahlt" (Drazen 11.12.2026 12:51): die Vorlage-Zeiten des MA an diesem
+    Wochentag (aktive Eintraege, Rhythmus wie die Plan-Erzeugung), ueber alle Objekte. Mehrere Objekte (z. B. Azra Sa
+    Geiger + Bie2): Kommen = erster Beginn, Gehen = Kommen + Summe der Stunden (Pausen/Fahrten dazwischen zaehlen nicht).
+    None = keine Vorlage an dem Wochentag."""
+    from datetime import datetime as _dt, timedelta as _td
+    from app.services.plan_vorlage import rhythmus_passt
+    if not tag:
+        return None
+    v = db.execute(text("""SELECT m.start_time, m.end_time, m.rhythm, m.month_week, m.weekday, o.name AS objekt
+                             FROM master_schedule_entries m JOIN objects o ON o.id = m.object_id
+                            WHERE m.employee_id = :e AND m.weekday = :w AND coalesce(m.is_active, true)
+                            ORDER BY m.start_time"""), {"e": employee_id, "w": tag.weekday()}).mappings().all()
+    v = [m for m in v if m["start_time"] and m["end_time"] and rhythmus_passt(m["rhythm"], m["month_week"], m["weekday"], tag)]
+    if not v:
+        return None
+    dauer = lambda m: ((_dt.combine(tag, m["end_time"]) - _dt.combine(tag, m["start_time"])).total_seconds() / 60) % 1440
+    minuten = sum(dauer(m) for m in v)
+    kommen = _dt.combine(tag, v[0]["start_time"])
+    return {"kommen": _hm(v[0]["start_time"]), "gehen": (kommen + _td(minutes=minuten)).strftime("%H:%M"),
+            "quelle": "feiertag", "stunden": round(minuten / 60, 2),
+            "teile": [f"{m['objekt']} {_hm(m['start_time'])}–{_hm(m['end_time'])}" for m in v]}
+
+
 def km_distanz(db, employee_id, object_id):
     r = db.execute(text("SELECT distance_km FROM km_distances WHERE employee_id = :e AND object_id = :o"),
                    {"e": employee_id, "o": object_id}).scalar() if object_id else None

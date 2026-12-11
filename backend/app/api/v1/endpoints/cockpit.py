@@ -881,7 +881,8 @@ def zeiten_satz(employee_id: int, object_id: int = None, art: str = buchung_art.
     return {"satz": sz, "lohnart": buchung_art.lohnart(db, art), "sonder": buchung_art.ist_sonder(art),
             "fahrer": buchung_art.fahrer_standard(db, employee_id, object_id, schedule_id),
             "km_berechtigt": buchung_art.km_berechtigt(db, employee_id),
-            "zeit": buchung_art.standardzeit(db, employee_id, object_id, tag),
+            "zeit": (buchung_art.feiertag_standardzeit(db, employee_id, tag) if art == buchung_art.FEIERTAG_BEZAHLT   # Vorlage des Wochentags
+                     else buchung_art.standardzeit(db, employee_id, object_id, tag)),
             "km": buchung_art.km_distanz(db, employee_id, object_id)}
 
 
