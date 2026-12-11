@@ -870,8 +870,11 @@ async def _handle_vacation_approve(query, data, chat_id, approver):
                 f"Schoenen Urlaub!",
             )
 
+        rest_txt = ""   # frischer Rest nach dem Abzug (alte "danach"-Zeilen koennen veraltet sein)
+        if entitlement and (getattr(req, 'type', 'urlaub') or 'urlaub') == 'urlaub':
+            rest_txt = f"\nRest {req.start_date.year} jetzt: {float(entitlement.days_remaining or 0):g} Tage"
         await _finish_admin_decision(query, 'vacation_request', req.id,
-            f"\u2705 Genehmigt von {approver['name']}, {datetime.now().strftime('%H:%M')}{warnung}")
+            f"\u2705 Genehmigt von {approver['name']}, {datetime.now().strftime('%H:%M')}{rest_txt}{warnung}")
     except Exception as e:
         logger.error(f"Vacation-Approve Fehler: {e}")
         await query.edit_message_text("\u26a0\ufe0f Fehler bei der Genehmigung.")

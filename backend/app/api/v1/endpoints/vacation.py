@@ -325,8 +325,34 @@ def get_all_vacation_requests(
             "exceeds_entitlement": exceeds,
             "konto_fehlt": konto_fehlt,
             "schulferien": sf.pruefen(r.start_date, r.end_date),   # nur Hinweis (Drazen 11.12.2026)
+            **(_rest_vorschau(db, r.employee_id, r.start_date, ut.anzahl(db, r.employee_id, r.start_date, r.end_date, r.id))
+               if r.status in ('pending', 'shifted') and req_type == 'urlaub' else {}),
         })
     return result
+
+
+def _rest_vorschau(db, employee_id, start, tage):
+    """Rest des Kontos (Jahr des ersten Urlaubstags) jetzt und nach Genehmigung - immer aktuelle Zahlen
+    (Drazen 11.12.2026 17:56). tage wie beim Genehmigen gezaehlt (ut.anzahl). rest_jetzt None = kein Konto."""
+    jetzt = ut.rest(db, employee_id, start.year)
+    return {"rest_jahr": start.year, "rest_jetzt": jetzt, "rest_tage": float(tage or 0),
+            "rest_danach": round(jetzt - float(tage or 0), 1) if jetzt is not None else None}
+
+
+@router.get("/admin/antrag-vorschau/{request_id}")
+def antrag_vorschau(request_id: int, start: str, end: str, db: Session = Depends(get_db),
+                    admin: User = Depends(_verify_admin_or_objektleiter)):
+    """Bearbeiten-Dialog/Bestaetigung: Tage, Rest jetzt -> danach und Schulferien fuer (geaenderte) Daten."""
+    req = db.query(VacationRequest).filter(VacationRequest.id == request_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="Antrag nicht gefunden")
+    a, b = date.fromisoformat(start), date.fromisoformat(end)
+    if b < a:
+        raise HTTPException(status_code=400, detail="Enddatum vor Startdatum")
+    tage = ut.anzahl(db, req.employee_id, a, b, req.id)   # genau wie beim Genehmigen
+    urlaub = (getattr(req, 'type', 'urlaub') or 'urlaub') == 'urlaub'
+    return {"tage": tage, "schulferien": sf.pruefen(a, b), "urlaub": urlaub,
+            **(_rest_vorschau(db, req.employee_id, a, tage) if urlaub else {})}
 
 
 @router.get("/admin/schulferien")
@@ -554,7 +580,9 @@ def process_vacation_request(
                 + (f" - WARNUNG {warnung}" if warnung else ""))
 
     db.commit()
-    return {"status": "ok", "new_status": new_status, **({"warnung": warnung, "konto_fehlt": True} if warnung else {})}
+    rest = {"rest_jahr": req.start_date.year, "rest_jetzt": ut.rest(db, req.employee_id, req.start_date.year)} \
+        if req_type == 'urlaub' else {}
+    return {"status": "ok", "new_status": new_status, **rest, **({"warnung": warnung, "konto_fehlt": True} if warnung else {})}
 
 
 @router.get("/admin/overview")

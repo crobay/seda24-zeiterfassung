@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
-import { Calendar, Check, X, Clock, Edit2, ArrowRight, Ban, RefreshCw, Calculator, Plus, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, School, Drama } from 'lucide-react';
+import { Calendar, Check, X, Clock, Edit2, ArrowRight, Ban, RefreshCw, Calculator, Plus, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, School, Drama, Wallet, Search } from 'lucide-react';
 
 // Link aus dem Cockpit "Zu erledigen": ?status=pending -> nur offene Antraege, alle Jahre
 const nurOffen = () => new URLSearchParams(window.location.search).get('status') === 'pending';
@@ -23,6 +23,20 @@ const SchulferienHinweis = ({ sf }) => {
   );
 };
 
+// Resturlaub jetzt -> nach Genehmigung, immer aktuelle Kontozahlen (Drazen 11.12.2026 17:56)
+const fmtTage = (n) => `${Number(n).toLocaleString('de-DE', { maximumFractionDigits: 1 })} ${Math.abs(n) === 1 ? 'Tag' : 'Tage'}`;
+const RestZeile = ({ r, gross }) => {
+  if (!r || r.rest_jahr == null) return null;
+  if (r.rest_jetzt == null) return <div className={`${gross ? 'text-sm' : 'text-[11px]'} font-bold mt-1`} data-rest="kein-konto">⚠ Konto {r.rest_jahr} fehlt</div>;
+  const zuViel = r.rest_danach < 0;
+  return (
+    <div className={`${gross ? 'text-sm' : 'text-[11px] leading-tight'} text-gray-700 mt-1 flex items-start gap-1 ${gross ? '' : 'justify-center'}`} data-rest={r.rest_danach}>
+      <Wallet size={gross ? 15 : 12} className="mt-0.5 shrink-0" />
+      <span>Rest {r.rest_jahr}: {fmtTage(r.rest_jetzt)} → nach Genehmigung <b>{fmtTage(r.rest_danach)}</b>{zuViel ? ' ⚠ übersteigt Rest' : ''}</span>
+    </div>
+  );
+};
+
 const UrlaubVerwaltungTab = () => {
   const [requests, setRequests] = useState([]);
   const [overview, setOverview] = useState([]);
@@ -33,6 +47,9 @@ const UrlaubVerwaltungTab = () => {
   const [toast, setToast] = useState(null);
   const [editModal, setEditModal] = useState(null);
   const [editSf, setEditSf] = useState(null);
+  const [editVs, setEditVs] = useState(null);       // Vorschau Tage/Rest fuer die Daten im Dialog
+  const [bestaetigen, setBestaetigen] = useState(null);   // eigene Bestaetigung statt Browser-Fenster
+  const [ovSuche, setOvSuche] = useState('');
   const [editingEntitlement, setEditingEntitlement] = useState(null);
   const [entitlementValue, setEntitlementValue] = useState('');
   const [recalcLoading, setRecalcLoading] = useState(false);
@@ -57,9 +74,9 @@ const UrlaubVerwaltungTab = () => {
   const [hideEmpty, setHideEmpty] = useState(false);
   const [calLoading, setCalLoading] = useState(false);
 
-  const showToast = (message, type = 'info') => {
+  const showToast = (message, type = 'info', ms = 3000) => {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
+    setTimeout(() => setToast(null), ms);
   };
 
   useEffect(() => {
@@ -74,12 +91,13 @@ const UrlaubVerwaltungTab = () => {
   // Schulferien-Hinweis im Bearbeiten-Dialog folgt den geaenderten Daten
   const sfVon = editModal?.start_date, sfBis = editModal?.end_date;
   useEffect(() => {
-    if (!sfVon || !sfBis || sfBis < sfVon) { setEditSf(null); return; }
+    if (!sfVon || !sfBis || sfBis < sfVon) { setEditSf(null); setEditVs(null); return; }
     let aktiv = true;
-    api.get('/vacation/admin/schulferien', { params: { start: sfVon, end: sfBis } })
-      .then((r) => { if (aktiv) setEditSf(r.data); }).catch(() => aktiv && setEditSf(null));
+    api.get(`/vacation/admin/antrag-vorschau/${editModal.id}`, { params: { start: sfVon, end: sfBis } })
+      .then((r) => { if (aktiv) { setEditSf(r.data.schulferien); setEditVs(r.data); } })
+      .catch(() => { if (aktiv) { setEditSf(null); setEditVs(null); } });
     return () => { aktiv = false; };
-  }, [sfVon, sfBis]);
+  }, [sfVon, sfBis]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadEmployees = async () => {
     try {
@@ -136,15 +154,34 @@ const UrlaubVerwaltungTab = () => {
     }
   };
 
-  const handleDecision = async (requestId, status, extraData = {}) => {
-    const labels = { approved: 'genehmigen', rejected: 'ablehnen', cancelled: 'stornieren', shifted: 'verschieben' };
-    if (!window.confirm(`Urlaubsantrag wirklich ${labels[status] || status}?`)) return;
+  const LABEL = { approved: 'genehmigen', rejected: 'ablehnen', cancelled: 'stornieren', shifted: 'verschieben' };
+  const GETAN = { approved: 'Genehmigt', rejected: 'Abgelehnt', cancelled: 'Storniert', shifted: 'Verschoben' };
+
+  // Schritt 1: Bestaetigung im Cockpit-Stil (Name, Zeitraum, Tage, Rest danach) mit frischen Zahlen
+  const handleDecision = async (requestId, status, daten = null) => {
+    const req = requests.find((r) => r.id === requestId) || (editModal?.id === requestId ? editModal : null);
+    if (!req) return;
+    const von = daten?.start_date || req.start_date, bis = daten?.end_date || req.end_date;
+    let vs = null;
+    try { vs = (await api.get(`/vacation/admin/antrag-vorschau/${requestId}`, { params: { start: von, end: bis } })).data; } catch { /* Bestaetigung geht auch ohne */ }
+    setBestaetigen({ req, status, daten, von, bis, vs });
+  };
+
+  // Schritt 2: ausfuehren
+  const entscheiden = async () => {
+    const { req, status, daten } = bestaetigen;
+    setBestaetigen(null);
     try {
-      const res = await api.put(`/vacation/admin/requests/${requestId}`, { status, ...extraData });
-      if (res.data?.warnung) {   // Konto fehlt: genehmigt, aber nichts abgezogen (Drazen 11.12.2026)
-        window.alert('Genehmigt – ACHTUNG:\n' + res.data.warnung);
-      } else
-      showToast(`Antrag ${status === 'approved' ? 'genehmigt' : status === 'rejected' ? 'abgelehnt' : status === 'cancelled' ? 'storniert' : 'verschoben'}`, 'success');
+      const res = await api.put(`/vacation/admin/requests/${req.id}`, { status, ...(daten || {}) });
+      if (daten) setEditModal(null);
+      const d = res.data || {};
+      if (d.warnung) {   // Konto fehlt: genehmigt, aber nichts abgezogen (Drazen 11.12.2026)
+        showToast(`${GETAN[status]} – ACHTUNG: ${d.warnung}`, 'error', 9000);
+      } else if (d.rest_jetzt != null && (status === 'approved' || status === 'cancelled')) {
+        showToast(`${GETAN[status]} – Rest ${d.rest_jahr} jetzt ${fmtTage(d.rest_jetzt)}`, 'success', 6000);
+      } else {
+        showToast(`Antrag ${GETAN[status].toLowerCase()}`, 'success');
+      }
       loadData();
     } catch (error) {
       showToast('Fehler: ' + (error.response?.data?.detail || 'Unbekannt'), 'error');
@@ -165,21 +202,10 @@ const UrlaubVerwaltungTab = () => {
     }
   };
 
-  const handleSaveAndApprove = async (modal) => {
-    if (!window.confirm('Antrag speichern und genehmigen?')) return;
-    try {
-      await api.put(`/vacation/admin/requests/${modal.id}`, {
-        status: 'approved',
-        start_date: modal.start_date,
-        end_date: modal.end_date,
-      });
-      showToast('Gespeichert und genehmigt', 'success');
-      setEditModal(null);
-      loadData();
-    } catch (e) {
-      showToast('Fehler: ' + (e.response?.data?.detail || 'Unbekannt'), 'error');
-    }
-  };
+  const handleSaveAndApprove = (modal) => handleDecision(modal.id, 'approved', { start_date: modal.start_date, end_date: modal.end_date });
+
+  const ovListe = overview.filter((e) => !ovSuche.trim()
+    || `${e.name} ${e.personal_nr}`.toLowerCase().includes(ovSuche.trim().toLowerCase()));
 
   const formatDate = (iso) => {
     if (!iso) return '-';
@@ -396,11 +422,12 @@ const UrlaubVerwaltungTab = () => {
                             })()}
                           </td>
                           <td className="px-4 py-3 text-center text-sm font-medium">
-                            {req.working_days}
+                            {req.rest_tage ?? req.working_days}
                             {req.exceeds_entitlement && (
                               <div className="text-[10px] text-red-600 font-bold mt-0.5" title="Uebersteigt Restanspruch">Uebersteigt Anspruch</div>
                             )}
-                            {req.konto_fehlt && (
+                            <RestZeile r={req} />
+                            {req.konto_fehlt && req.rest_jetzt === undefined && (
                               <div className="text-[10px] text-amber-700 font-bold mt-0.5" title={`Kein Urlaubskonto ${req.start_date?.slice(0, 4)} – vor dem Genehmigen anlegen`}>⚠ Konto {req.start_date?.slice(0, 4)} fehlt</div>
                             )}
                           </td>
@@ -492,6 +519,17 @@ const UrlaubVerwaltungTab = () => {
               <button onClick={() => setYear(y => y + 1)} className="px-3 py-1.5 bg-gray-100 rounded-lg hover:bg-gray-200">
                 &rarr;
               </button>
+              {[new Date().getFullYear(), new Date().getFullYear() + 1].map((j) => (
+                <button key={j} onClick={() => setYear(j)} data-ov-jahr={j}
+                  className={`px-3 py-1.5 rounded-full text-sm font-medium ${year === j ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
+                  {year === j ? '✓ ' : ''}{j}
+                </button>
+              ))}
+              <label className="flex items-center gap-1 border rounded-lg px-2 py-1 bg-white">
+                <Search size={14} className="text-gray-500" />
+                <input value={ovSuche} onChange={(e) => setOvSuche(e.target.value)} placeholder="Name oder Personal-Nr."
+                  className="text-sm outline-none w-44" data-ov-suche />
+              </label>
             </div>
             <div className="flex gap-2">
               <button
@@ -572,7 +610,7 @@ const UrlaubVerwaltungTab = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {overview.map((emp) => (
+                    {ovListe.map((emp) => (
                       <tr key={emp.employee_id} className="hover:bg-gray-50">
                         <td className="px-4 py-3">
                           <div className="text-sm font-medium">{emp.name}</div>
@@ -655,11 +693,11 @@ const UrlaubVerwaltungTab = () => {
                   <tfoot>
                     <tr className="bg-gray-50 border-t-2 font-bold">
                       <td className="px-4 py-3 text-sm">Summe</td>
-                      <td className="px-4 py-3 text-center text-sm">{overview.reduce((s, e) => s + (e.days_entitled || 0), 0)}</td>
-                      <td className="px-4 py-3 text-center text-sm">{overview.reduce((s, e) => s + (e.days_taken || 0), 0)}</td>
-                      <td className="px-4 py-3 text-center text-sm font-bold text-green-600">{overview.reduce((s, e) => s + (e.days_remaining || 0), 0)}</td>
+                      <td className="px-4 py-3 text-center text-sm">{ovListe.reduce((s, e) => s + (e.days_entitled || 0), 0)}</td>
+                      <td className="px-4 py-3 text-center text-sm">{ovListe.reduce((s, e) => s + (e.days_taken || 0), 0)}</td>
+                      <td className="px-4 py-3 text-center text-sm font-bold text-green-600">{ovListe.reduce((s, e) => s + (e.days_remaining || 0), 0)}</td>
                       <td className="px-4 py-3 text-center text-sm">-</td>
-                      <td className="px-4 py-3 text-center text-sm">{overview.reduce((s, e) => s + (e.pending_requests || 0), 0)}</td>
+                      <td className="px-4 py-3 text-center text-sm">{ovListe.reduce((s, e) => s + (e.pending_requests || 0), 0)}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -1017,6 +1055,31 @@ const UrlaubVerwaltungTab = () => {
         </div>
       )}
 
+      {/* Bestaetigung im Cockpit-Stil statt Browser-Fenster (Drazen 11.12.2026 17:56) */}
+      {bestaetigen && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4" data-bestaetigen={bestaetigen.status}>
+          <div className="bg-white rounded-lg p-6 w-full max-w-md">
+            <h3 className="text-lg font-bold mb-3">Urlaubsantrag {LABEL[bestaetigen.status]}?</h3>
+            <div className="text-sm space-y-1">
+              <div className="font-medium">{bestaetigen.req.employee_name} <span className="text-gray-500">{bestaetigen.req.personal_nr}</span></div>
+              <div>{formatDate(bestaetigen.von)} – {formatDate(bestaetigen.bis)}</div>
+              {bestaetigen.vs && <div data-bestaetigen-tage>{fmtTage(bestaetigen.vs.tage)} Urlaub</div>}
+              {bestaetigen.status === 'approved' && <RestZeile r={bestaetigen.vs} gross />}
+              {bestaetigen.status === 'approved' && <SchulferienHinweis sf={bestaetigen.vs?.schulferien} />}
+            </div>
+            <div className="flex gap-3 mt-6">
+              <button onClick={() => setBestaetigen(null)} className="flex-1 px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300" data-bestaetigen-nein>
+                Abbrechen
+              </button>
+              <button onClick={entscheiden} data-bestaetigen-ja
+                className={`flex-1 px-4 py-2 text-white rounded-lg flex items-center justify-center gap-1 ${bestaetigen.status === 'approved' ? 'bg-blue-600 hover:bg-blue-700' : 'bg-gray-700 hover:bg-gray-800'}`}>
+                {bestaetigen.status === 'approved' ? <Check size={16} /> : <X size={16} />} {LABEL[bestaetigen.status][0].toUpperCase() + LABEL[bestaetigen.status].slice(1)}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Edit-Modal */}
       {editModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
@@ -1028,6 +1091,8 @@ const UrlaubVerwaltungTab = () => {
             </p>
 
             <div className="space-y-4">
+              {editVs && <div className="text-sm text-gray-700" data-dialog-tage>{fmtTage(editVs.tage)} Urlaub</div>}
+              {editModal.status !== 'approved' && <RestZeile r={editVs} gross />}
               <SchulferienHinweis sf={editSf} />
               <div>
                 <label className="block text-sm font-medium mb-1">Von</label>
