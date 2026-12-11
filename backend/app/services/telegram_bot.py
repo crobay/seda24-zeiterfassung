@@ -944,7 +944,7 @@ async def _handle_vacation_send(query, data, chat_id):
         working_days = pending['working_days']
 
         # Resturlaub pruefen
-        from app.services import urlaubstage as ut
+        from app.services import urlaubstage as ut, schulferien_bw as sf
         remaining = ut.rest(db, employee.id, start.year)   # None = kein Konto (kein Standardwert 30)
         exceeds = ut.ueberschritten(remaining, working_days)
 
@@ -973,6 +973,7 @@ async def _handle_vacation_send(query, data, chat_id):
             f"\U0001f4c5 {start_str} - {end_str}\n"
             f"\U0001f4ca {working_days:.0f} Arbeitstage\n"
             f"\U0001f4b0 {ut.rest_zeile(remaining, working_days, start.year)}\n"
+            f"{sf.telegram_zeile(start, end)}\n"
             f"{warn_line}"
         )
         admin_keyboard = InlineKeyboardMarkup([

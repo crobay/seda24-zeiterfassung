@@ -1,9 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
-import { Calendar, Check, X, Clock, Edit2, ArrowRight, Ban, RefreshCw, Calculator, Plus, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Calendar, Check, X, Clock, Edit2, ArrowRight, Ban, RefreshCw, Calculator, Plus, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, School, Drama } from 'lucide-react';
 
 // Link aus dem Cockpit "Zu erledigen": ?status=pending -> nur offene Antraege, alle Jahre
 const nurOffen = () => new URLSearchParams(window.location.search).get('status') === 'pending';
+
+// Schulferien BW zum Zeitraum - nur Hinweis, Unterscheidung ueber Wort und Symbol, nicht Farbe (Drazen 11.12.2026)
+const SchulferienHinweis = ({ sf }) => {
+  if (!sf) return null;
+  return (
+    <div className="mt-1 text-xs text-gray-700 space-y-0.5 max-w-[17rem] whitespace-normal" data-schulferien={sf.keine ? 'keine' : sf.unbekannt ? 'unbekannt' : 'ja'}>
+      <div className="flex items-start gap-1">
+        <School size={13} className="mt-0.5 shrink-0" />
+        <span className={sf.keine ? '' : 'font-bold'}>{sf.keine ? '' : '⚠ '}{sf.text}</span>
+      </div>
+      {sf.fastnacht_text && (
+        <div className="flex items-start gap-1" data-schulferien-fastnacht>
+          <Drama size={13} className="mt-0.5 shrink-0" /><span>{sf.fastnacht_text}</span>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const UrlaubVerwaltungTab = () => {
   const [requests, setRequests] = useState([]);
@@ -14,6 +32,7 @@ const UrlaubVerwaltungTab = () => {
   const [year, setYear] = useState(new Date().getFullYear());
   const [toast, setToast] = useState(null);
   const [editModal, setEditModal] = useState(null);
+  const [editSf, setEditSf] = useState(null);
   const [editingEntitlement, setEditingEntitlement] = useState(null);
   const [entitlementValue, setEntitlementValue] = useState('');
   const [recalcLoading, setRecalcLoading] = useState(false);
@@ -51,6 +70,16 @@ const UrlaubVerwaltungTab = () => {
   useEffect(() => {
     if (activeView === 'calendar') loadCalendar();
   }, [activeView, calYear]);
+
+  // Schulferien-Hinweis im Bearbeiten-Dialog folgt den geaenderten Daten
+  const sfVon = editModal?.start_date, sfBis = editModal?.end_date;
+  useEffect(() => {
+    if (!sfVon || !sfBis || sfBis < sfVon) { setEditSf(null); return; }
+    let aktiv = true;
+    api.get('/vacation/admin/schulferien', { params: { start: sfVon, end: sfBis } })
+      .then((r) => { if (aktiv) setEditSf(r.data); }).catch(() => aktiv && setEditSf(null));
+    return () => { aktiv = false; };
+  }, [sfVon, sfBis]);
 
   const loadEmployees = async () => {
     try {
@@ -358,6 +387,7 @@ const UrlaubVerwaltungTab = () => {
                           </td>
                           <td className="px-4 py-3 text-sm">
                             {formatDate(req.start_date)} - {formatDate(req.end_date)}
+                            <SchulferienHinweis sf={req.schulferien} />
                           </td>
                           <td className="px-4 py-3 text-center">
                             {(() => {
@@ -998,6 +1028,7 @@ const UrlaubVerwaltungTab = () => {
             </p>
 
             <div className="space-y-4">
+              <SchulferienHinweis sf={editSf} />
               <div>
                 <label className="block text-sm font-medium mb-1">Von</label>
                 <input

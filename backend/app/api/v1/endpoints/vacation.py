@@ -12,7 +12,7 @@ from app.models.models import (
     Schedule, Object, EmployeeObjectAssignment, TimeEntry
 )
 from sqlalchemy import func, extract
-from app.services import urlaubstage as ut
+from app.services import urlaubstage as ut, schulferien_bw as sf
 
 router = APIRouter()
 
@@ -190,6 +190,7 @@ def create_vacation_request(
             f"\U0001f4c5 {start_str_de} - {end_str_de}\n"
             f"\U0001f4ca {working_days:.0f} Arbeitstage\n"
             f"\U0001f4b0 {ut.rest_zeile(remaining, working_days, current_year)}\n"
+            f"{sf.telegram_zeile(start, end)}\n"
             f"{warn_line}"
         )
         keyboard = InlineKeyboardMarkup([
@@ -323,8 +324,18 @@ def get_all_vacation_requests(
             "decided_at": r.decided_at.isoformat() if r.decided_at else None,
             "exceeds_entitlement": exceeds,
             "konto_fehlt": konto_fehlt,
+            "schulferien": sf.pruefen(r.start_date, r.end_date),   # nur Hinweis (Drazen 11.12.2026)
         })
     return result
+
+
+@router.get("/admin/schulferien")
+def schulferien_hinweis(start: str, end: str, admin: User = Depends(_verify_admin_or_objektleiter)):
+    """Schulferien BW fuer einen Zeitraum (Bearbeiten-Dialog), nur Hinweis."""
+    a, b = date.fromisoformat(start), date.fromisoformat(end)
+    if b < a:
+        raise HTTPException(status_code=400, detail="Enddatum vor Startdatum")
+    return sf.pruefen(a, b)
 
 
 @router.get("/admin/calendar")
