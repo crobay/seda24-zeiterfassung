@@ -605,7 +605,7 @@ const UrlaubVerwaltungTab = () => {
                       <th className="px-4 py-3 text-center text-sm font-semibold">Anspruch</th>
                       <th className="px-4 py-3 text-center text-sm font-semibold">Genommen</th>
                       <th className="px-4 py-3 text-center text-sm font-semibold">Resturlaub</th>
-                      <th className="px-4 py-3 text-center text-sm font-semibold">Tagessatz</th>
+                      <th className="px-4 py-3 text-center text-sm font-semibold" data-ov-satz-kopf>Urlaubssatz €/Tag<div className="text-[11px] font-normal text-gray-500">(Richtwert)</div></th>
                       <th className="px-4 py-3 text-center text-sm font-semibold">Offen</th>
                     </tr>
                   </thead>
@@ -678,7 +678,15 @@ const UrlaubVerwaltungTab = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-center text-sm">
-                          {emp.vacation_rate ? `${emp.vacation_rate.toFixed(2)} €` : '-'}
+                          {(() => {   // live nach § 11 BUrlG (13 Wochen bis heute); vergangene Jahre: gespeicherter Wert
+                            const w = emp.richtwert_live ? emp.richtwert : emp.vacation_rate;
+                            return (
+                              <span data-ov-satz={w ?? ''}>
+                                {w ? `${w.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : '–'}
+                                {emp.richtwert_live && emp.richtwert_tage > 0 && <div className="text-[10px] text-gray-500">aus {emp.richtwert_tage} Arbeitstagen</div>}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="px-4 py-3 text-center">
                           {emp.pending_requests > 0 && (
@@ -701,6 +709,9 @@ const UrlaubVerwaltungTab = () => {
                     </tr>
                   </tfoot>
                 </table>
+                <p className="px-4 py-2 text-xs text-gray-600 border-t" data-ov-satz-hinweis>
+                  Urlaubssatz = Richtwert nach § 11 BUrlG: Verdienst je Arbeitstag im Schnitt der letzten 13 Wochen bis heute. Endgültig am ersten Urlaubstag.
+                </p>
               </div>
             )}
           </div>

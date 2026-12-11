@@ -585,6 +585,17 @@ def process_vacation_request(
     return {"status": "ok", "new_status": new_status, **rest, **({"warnung": warnung, "konto_fehlt": True} if warnung else {})}
 
 
+def _richtwert(db, employee_id, jahr):
+    """Urlaubssatz EUR/Tag als Richtwert, live nach § 11 BUrlG: Schnitt je Arbeitstag der letzten 13 Wochen bis heute
+    (Krank/Feiertag bezahlt zaehlen wie bisher mit). Endgueltig wird der Satz am ersten Urlaubstag bestimmt.
+    Vergangene Jahre: gespeicherter Wert (nichts nachrechnen). (Drazen 11.12.2026 18:36)"""
+    if jahr < date.today().year:
+        return {"richtwert": None, "richtwert_tage": None, "richtwert_live": False}
+    c = _calc_vacation_rate(db, employee_id)
+    return {"richtwert": c["vacation_rate"] if c["worked_days"] else None, "richtwert_tage": c["worked_days"],
+            "richtwert_von": c["period_start"], "richtwert_bis": c["period_end"], "richtwert_live": True}
+
+
 @router.get("/admin/overview")
 def get_vacation_overview(
     year: int = None,
@@ -621,7 +632,8 @@ def get_vacation_overview(
             "days_taken": entitlement.days_taken if entitlement else 0,
             "days_remaining": entitlement.days_remaining if entitlement else None,
             "konto_fehlt": entitlement is None,
-            "vacation_rate": entitlement.vacation_rate if entitlement else 0,
+            "vacation_rate": entitlement.vacation_rate if entitlement else None,
+            **_richtwert(db, emp.id, year),
             "pending_requests": pending_count,
         })
     return result

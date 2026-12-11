@@ -302,7 +302,7 @@ class VacationEntitlement(Base):
     days_entitled = Column(Float, default=0)
     days_taken = Column(Float, default=0)
     days_remaining = Column(Float, default=0)
-    vacation_rate = Column(Float, default=15.50)
+    vacation_rate = Column(Float, default=None)   # kein Platzhalter 15,50 mehr: Richtwert nach § 11 BUrlG oder leer (Drazen 11.12.2026 18:36)
     days_carried = Column(Float, default=0)   # davon Uebertrag aus dem Vorjahr (steckt in days_entitled)
 
     employee = relationship("Employee")
