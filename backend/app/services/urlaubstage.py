@@ -106,3 +106,37 @@ def konto_neu(db, employee_id, jahr, anspruch=None, **extra):
                               days_taken=genommen, days_remaining=float(anspruch) - genommen, **extra)
     db.add(ent)
     return ent
+
+
+# Kein Standardwert 30 mehr (Drazen 11.12.2026 12:39): Anspruch 0 bleibt 0, fehlt das Konto, wird das gesagt statt
+# stillschweigend mit 30 Tagen zu rechnen - in Vorschau (App/Telegram), Admin-Nachricht, Genehmigen und Stornieren.
+def konto(db, employee_id, jahr):
+    from app.models.models import VacationEntitlement
+    return db.query(VacationEntitlement).filter(VacationEntitlement.employee_id == employee_id,
+                                                VacationEntitlement.year == jahr).first()
+
+
+def rest(db, employee_id, jahr):
+    """Resturlaub laut Konto des Jahres, None wenn es kein Konto gibt."""
+    k = konto(db, employee_id, jahr)
+    return float(k.days_remaining or 0) if k else None
+
+
+def rest_neu(k):
+    """Rest = Anspruch - genommen; Anspruch 0 bleibt 0."""
+    k.days_remaining = float(k.days_entitled or 0) - float(k.days_taken or 0)
+
+
+def kein_konto_text(jahr):
+    return f"Konto {jahr} noch nicht angelegt"
+
+
+def rest_zeile(rest_tage, tage, jahr):
+    """Zeile fuer Telegram/Meldungen: 'Resturlaub danach: 5 Tage' bzw. Hinweis ohne Konto."""
+    if rest_tage is None:
+        return f"Resturlaub: {kein_konto_text(jahr)}"
+    return f"Resturlaub danach: {rest_tage - tage:.0f} Tage"
+
+
+def ueberschritten(rest_tage, tage):
+    return rest_tage is not None and tage > rest_tage

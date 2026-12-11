@@ -466,14 +466,15 @@ async def cmd_urlaub(update: Update, context: ContextTypes.DEFAULT_TYPE):
             VacationEntitlement.employee_id == employee.id,
             VacationEntitlement.year == current_year,
         ).first()
-        remaining = entitlement.days_remaining if entitlement else 30
+        from app.services import urlaubstage as ut
+        rest_txt = f"{entitlement.days_remaining:.0f} Tage" if entitlement else ut.kein_konto_text(current_year)   # kein Standardwert 30
 
         _vacation_pending[chat_id] = {'employee_id': employee.id}
 
         await update.message.reply_text(
             f"\U0001f3d6\ufe0f <b>Urlaubsantrag</b>\n\n"
             f"Hallo {employee.first_name}!\n"
-            f"Resturlaub: <b>{remaining:.0f} Tage</b>\n\n"
+            f"Resturlaub {current_year}: <b>{rest_txt}</b>\n\n"
             f"Bitte schreibe den Zeitraum, z.B.:\n"
             f"<code>15.03. bis 19.03.</code>\n"
             f"oder: <code>15.03.-19.03.</code>",
@@ -529,12 +530,7 @@ async def handle_vacation_dates(update: Update, context: ContextTypes.DEFAULT_TY
 
         working_days = ut.anzahl(db, employee_id, start, end)   # Tage wie im Dienstplan/Vorlage, ohne Feiertage
 
-        entitlement = db.query(VacationEntitlement).filter(
-            VacationEntitlement.employee_id == employee_id,
-            VacationEntitlement.year == start.year,
-        ).first()
-        remaining = entitlement.days_remaining if entitlement else 30
-        remaining_after = remaining - working_days
+        remaining = ut.rest(db, employee_id, start.year)   # None = kein Konto (kein Standardwert 30)
 
         start_str = start.strftime("%d.%m.")
         end_str = end.strftime("%d.%m.%Y")
@@ -554,7 +550,7 @@ async def handle_vacation_dates(update: Update, context: ContextTypes.DEFAULT_TY
             f"\U0001f4c5 <b>Urlaubsantrag</b>\n\n"
             f"\U0001f4c5 {start_str} - {end_str}\n"
             f"\U0001f4ca {working_days:.0f} Arbeitstage\n"
-            f"\U0001f4b0 Resturlaub danach: {remaining_after:.0f} Tage\n\n"
+            f"\U0001f4b0 {ut.rest_zeile(remaining, working_days, start.year)}\n\n"
             f"Antrag absenden?",
             reply_markup=keyboard,
             parse_mode='HTML'
@@ -847,14 +843,20 @@ async def _handle_vacation_approve(query, data, chat_id, approver):
             VacationEntitlement.employee_id == req.employee_id,
             VacationEntitlement.year == req.start_date.year,
         ).first()
+        from app.services import urlaubstage as ut
+        warnung = ""
         if entitlement:
             entitlement.days_taken = (entitlement.days_taken or 0) + req.working_days
-            entitlement.days_remaining = (entitlement.days_entitled or 30) - entitlement.days_taken
+            ut.rest_neu(entitlement)   # Anspruch 0 bleibt 0 (kein Standardwert 30)
+        elif (getattr(req, 'type', 'urlaub') or 'urlaub') == 'urlaub':   # frueher stillschweigend ohne Abzug
+            warnung = (f"\n\u26a0\ufe0f {ut.kein_konto_text(req.start_date.year)}: {req.working_days:.0f} Tage wurden "   # Text ohne HTML (parse_mode=None)
+                       f"nirgends abgezogen. Bitte Konto {req.start_date.year} im Cockpit anlegen.")
 
         from app.services.booking_service import log_audit
         log_audit(db, approver["user_id"], req.employee_id, 'vacation_request_approved',
             'vacation_request', req.id,
-            details=f"Urlaub genehmigt per Telegram von {approver['name']}: {req.start_date} bis {req.end_date}")
+            details=f"Urlaub genehmigt per Telegram von {approver['name']}: {req.start_date} bis {req.end_date}"
+                    + (f" - WARNUNG {ut.kein_konto_text(req.start_date.year)}, Tage nicht abgezogen" if warnung else ""))
 
         db.commit()
 
@@ -869,7 +871,7 @@ async def _handle_vacation_approve(query, data, chat_id, approver):
             )
 
         await _finish_admin_decision(query, 'vacation_request', req.id,
-            f"\u2705 Genehmigt von {approver['name']}, {datetime.now().strftime('%H:%M')}")
+            f"\u2705 Genehmigt von {approver['name']}, {datetime.now().strftime('%H:%M')}{warnung}")
     except Exception as e:
         logger.error(f"Vacation-Approve Fehler: {e}")
         await query.edit_message_text("\u26a0\ufe0f Fehler bei der Genehmigung.")
@@ -942,13 +944,9 @@ async def _handle_vacation_send(query, data, chat_id):
         working_days = pending['working_days']
 
         # Resturlaub pruefen
-        entitlement = db.query(VacationEntitlement).filter(
-            VacationEntitlement.employee_id == employee.id,
-            VacationEntitlement.year == start.year,
-        ).first()
-        remaining = entitlement.days_remaining if entitlement else 30
-
-        exceeds = working_days > remaining
+        from app.services import urlaubstage as ut
+        remaining = ut.rest(db, employee.id, start.year)   # None = kein Konto (kein Standardwert 30)
+        exceeds = ut.ueberschritten(remaining, working_days)
 
         # Antrag erstellen (auch wenn Restanspruch ueberschritten - Admin entscheidet)
         req = VacationRequest(
@@ -966,15 +964,15 @@ async def _handle_vacation_send(query, data, chat_id):
         emp_name = f"{employee.first_name} {employee.last_name}"
         start_str = start.strftime("%d.%m.%Y")
         end_str = end.strftime("%d.%m.%Y")
-        remaining_after = remaining - working_days
-
         warn_line = f"\n\u26a0\ufe0f <b>Uebersteigt Restanspruch!</b> (verfuegbar: {remaining:.0f})\n" if exceeds else ""
+        if remaining is None:
+            warn_line = f"\n\u26a0\ufe0f <b>{ut.kein_konto_text(start.year)}</b> - vor dem Genehmigen anlegen\n"
         admin_msg = (
             f"\U0001f3d6\ufe0f <b>URLAUBSANTRAG</b>\n\n"
             f"\U0001f464 {emp_name} ({employee.personal_nr})\n"
             f"\U0001f4c5 {start_str} - {end_str}\n"
             f"\U0001f4ca {working_days:.0f} Arbeitstage\n"
-            f"\U0001f4b0 Resturlaub danach: {remaining_after:.0f} Tage\n"
+            f"\U0001f4b0 {ut.rest_zeile(remaining, working_days, start.year)}\n"
             f"{warn_line}"
         )
         admin_keyboard = InlineKeyboardMarkup([

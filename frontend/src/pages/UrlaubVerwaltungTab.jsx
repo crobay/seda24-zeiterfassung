@@ -111,7 +111,10 @@ const UrlaubVerwaltungTab = () => {
     const labels = { approved: 'genehmigen', rejected: 'ablehnen', cancelled: 'stornieren', shifted: 'verschieben' };
     if (!window.confirm(`Urlaubsantrag wirklich ${labels[status] || status}?`)) return;
     try {
-      await api.put(`/vacation/admin/requests/${requestId}`, { status, ...extraData });
+      const res = await api.put(`/vacation/admin/requests/${requestId}`, { status, ...extraData });
+      if (res.data?.warnung) {   // Konto fehlt: genehmigt, aber nichts abgezogen (Drazen 11.12.2026)
+        window.alert('Genehmigt – ACHTUNG:\n' + res.data.warnung);
+      } else
       showToast(`Antrag ${status === 'approved' ? 'genehmigt' : status === 'rejected' ? 'abgelehnt' : status === 'cancelled' ? 'storniert' : 'verschoben'}`, 'success');
       loadData();
     } catch (error) {
@@ -367,6 +370,9 @@ const UrlaubVerwaltungTab = () => {
                             {req.exceeds_entitlement && (
                               <div className="text-[10px] text-red-600 font-bold mt-0.5" title="Uebersteigt Restanspruch">Uebersteigt Anspruch</div>
                             )}
+                            {req.konto_fehlt && (
+                              <div className="text-[10px] text-amber-700 font-bold mt-0.5" title={`Kein Urlaubskonto ${req.start_date?.slice(0, 4)} – vor dem Genehmigen anlegen`}>⚠ Konto {req.start_date?.slice(0, 4)} fehlt</div>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-center">
                             <span className={`inline-block px-2 py-1 rounded-full text-xs font-medium ${badge.bg} ${badge.text}`}>
@@ -588,11 +594,11 @@ const UrlaubVerwaltungTab = () => {
                             </div>
                           ) : (
                             <button
-                              onClick={() => { setEditingEntitlement(emp.employee_id); setEntitlementValue(emp.days_entitled); }}
+                              onClick={() => { setEditingEntitlement(emp.employee_id); setEntitlementValue(emp.days_entitled ?? ''); }}
                               className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 hover:text-blue-800 border border-dashed border-blue-300 rounded px-2 py-0.5 hover:bg-blue-50 transition-colors"
                               title="Klicken zum Bearbeiten"
                             >
-                              {emp.days_entitled}
+                              {emp.konto_fehlt ? 'kein Konto' : emp.days_entitled}
                               <Edit2 size={12} />
                             </button>
                           )}
@@ -600,7 +606,7 @@ const UrlaubVerwaltungTab = () => {
                         <td className="px-4 py-3 text-center text-sm">{emp.days_taken}</td>
                         <td className="px-4 py-3 text-center">
                           <span className={`font-bold text-sm ${emp.days_remaining > 5 ? 'text-green-600' : emp.days_remaining > 0 ? 'text-orange-600' : 'text-red-600'}`}>
-                            {emp.days_remaining}
+                            {emp.konto_fehlt ? '–' : emp.days_remaining}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-center text-sm">

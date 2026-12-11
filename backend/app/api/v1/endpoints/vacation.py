@@ -161,13 +161,8 @@ def create_vacation_request(
 
     # Resturlaub prüfen
     current_year = start.year
-    entitlement = db.query(VacationEntitlement).filter(
-        VacationEntitlement.employee_id == emp.id,
-        VacationEntitlement.year == current_year,
-    ).first()
-    remaining = entitlement.days_remaining if entitlement else 30
-
-    exceeds = working_days > remaining
+    remaining = ut.rest(db, emp.id, current_year)   # None = kein Konto (kein Standardwert 30 mehr)
+    exceeds = ut.ueberschritten(remaining, working_days)
 
     req = VacationRequest(
         employee_id=emp.id,
@@ -186,15 +181,15 @@ def create_vacation_request(
         emp_name = f"{emp.first_name} {emp.last_name}"
         start_str_de = start.strftime("%d.%m.%Y")
         end_str_de = end.strftime("%d.%m.%Y")
-        remaining_after = remaining - working_days
-
         warn_line = f"\n\u26a0\ufe0f <b>Uebersteigt Restanspruch: beantragt {working_days:.0f}, verfuegbar {remaining:.0f}</b>\n" if exceeds else ""
+        if remaining is None:
+            warn_line = f"\n\u26a0\ufe0f <b>{ut.kein_konto_text(current_year)}</b> - vor dem Genehmigen anlegen\n"
         msg = (
             f"\U0001f3d6\ufe0f <b>URLAUBSANTRAG</b>\n\n"
             f"\U0001f464 {emp_name} ({emp.personal_nr})\n"
             f"\U0001f4c5 {start_str_de} - {end_str_de}\n"
             f"\U0001f4ca {working_days:.0f} Arbeitstage\n"
-            f"\U0001f4b0 Resturlaub danach: {remaining_after:.0f} Tage\n"
+            f"\U0001f4b0 {ut.rest_zeile(remaining, working_days, current_year)}\n"
             f"{warn_line}"
         )
         keyboard = InlineKeyboardMarkup([
@@ -221,8 +216,9 @@ def create_vacation_request(
         "message": f"Urlaubsantrag gesendet! {working_days:.0f} Arbeitstage vom {start.strftime('%d.%m.')} bis {end.strftime('%d.%m.%Y')}.{warn_msg}",
         "request_id": req.id,
         "working_days": working_days,
-        "remaining_after": remaining - working_days,
+        "remaining_after": remaining - working_days if remaining is not None else None,
         "exceeds_entitlement": exceeds,
+        "konto_fehlt": remaining is None,
     }
 
 
@@ -261,17 +257,14 @@ def calc_working_days(
     end = date.fromisoformat(end_date)
     working_days = ut.anzahl(db, emp.id, start, end)
 
-    current_year = start.year
-    entitlement = db.query(VacationEntitlement).filter(
-        VacationEntitlement.employee_id == emp.id,
-        VacationEntitlement.year == current_year,
-    ).first()
-    remaining = entitlement.days_remaining if entitlement else 30
-
+    remaining = ut.rest(db, emp.id, start.year)   # None = kein Konto (kein Standardwert 30 mehr)
     return {
         "working_days": working_days,
+        "jahr": start.year,
         "remaining": remaining,
-        "remaining_after": remaining - working_days,
+        "remaining_after": remaining - working_days if remaining is not None else None,
+        "konto_fehlt": remaining is None,
+        "hinweis": ut.kein_konto_text(start.year) if remaining is None else None,
     }
 
 
@@ -311,11 +304,11 @@ def get_all_vacation_requests(
     for r in requests:
         emp = db.query(Employee).filter(Employee.id == r.employee_id).first()
         req_type = getattr(r, 'type', 'urlaub') or 'urlaub'
-        exceeds = False
+        exceeds = konto_fehlt = False
         if r.status == 'pending' and req_type == 'urlaub':
             ent = entitlement_map.get((r.employee_id, r.start_date.year))
-            remaining = ent.days_remaining if ent else 30
-            exceeds = (r.working_days or 0) > remaining
+            konto_fehlt = ent is None
+            exceeds = ent is not None and (r.working_days or 0) > float(ent.days_remaining or 0)
         result.append({
             "id": r.id,
             "employee_id": r.employee_id,
@@ -329,6 +322,7 @@ def get_all_vacation_requests(
             "requested_at": r.requested_at.isoformat() if r.requested_at else None,
             "decided_at": r.decided_at.isoformat() if r.decided_at else None,
             "exceeds_entitlement": exceeds,
+            "konto_fehlt": konto_fehlt,
         })
     return result
 
@@ -422,7 +416,7 @@ def process_vacation_request(
                 ).first()
                 if entitlement:
                     entitlement.days_taken = max(0, (entitlement.days_taken or 0) - old_wd)   # was damals abgezogen wurde
-                    entitlement.days_remaining = (entitlement.days_entitled or 30) - entitlement.days_taken
+                    ut.rest_neu(entitlement)
             _create_vacation_schedules(db, req, emp)
             if req_type == 'urlaub':
                 entitlement = db.query(VacationEntitlement).filter(
@@ -431,7 +425,7 @@ def process_vacation_request(
                 ).first()
                 if entitlement:
                     entitlement.days_taken = (entitlement.days_taken or 0) + req.working_days
-                    entitlement.days_remaining = (entitlement.days_entitled or 30) - entitlement.days_taken
+                    ut.rest_neu(entitlement)
 
         # Telegram: Datumsaenderung mitteilen
         if dates_changed and emp and getattr(emp, 'telegram_chat_id', None):
@@ -459,6 +453,7 @@ def process_vacation_request(
         raise HTTPException(status_code=400, detail="Status muss 'approved', 'rejected', 'shifted' oder 'cancelled' sein")
 
     alter_status = req.status
+    warnung = None
     req.status = new_status
     req.decided_at = datetime.now()
     req.decided_by = admin.id
@@ -476,7 +471,10 @@ def process_vacation_request(
             ).first()
             if entitlement:
                 entitlement.days_taken = (entitlement.days_taken or 0) + req.working_days
-                entitlement.days_remaining = (entitlement.days_entitled or 30) - entitlement.days_taken
+                ut.rest_neu(entitlement)
+            else:   # frueher stillschweigend ohne Abzug - jetzt klare Warnung an den Admin
+                warnung = (f"{ut.kein_konto_text(current_year)}: {req.working_days:.0f} Urlaubstage von {emp_name} "
+                           f"wurden nirgends abgezogen. Bitte Konto {current_year} anlegen (genehmigte Tage werden dann abgezogen).")
 
         # MA per Telegram benachrichtigen
         if emp and emp.telegram_chat_id:
@@ -500,7 +498,7 @@ def process_vacation_request(
             ).first()
             if entitlement and alter_status == 'approved':   # vorher stand hier req.status (schon 'cancelled') -> nie zurueckgegeben
                 entitlement.days_taken = max(0, (entitlement.days_taken or 0) - req.working_days)
-                entitlement.days_remaining = (entitlement.days_entitled or 30) - entitlement.days_taken
+                ut.rest_neu(entitlement)
         if emp and emp.telegram_chat_id:
             from app.services.telegram_bot import send_message_sync
             send_message_sync(emp.telegram_chat_id, f"Dein Urlaub vom {req.start_date.strftime('%d.%m.')} bis {req.end_date.strftime('%d.%m.%Y')} wurde storniert.")
@@ -517,7 +515,7 @@ def process_vacation_request(
             ).first()
             if entitlement:
                 entitlement.days_taken = max(0, (entitlement.days_taken or 0) - req.working_days)
-                entitlement.days_remaining = (entitlement.days_entitled or 30) - entitlement.days_taken
+                ut.rest_neu(entitlement)
         # Status auf pending zuruecksetzen (muss erneut genehmigt werden)
         req.status = 'pending'
         new_status = 'pending'
@@ -541,10 +539,11 @@ def process_vacation_request(
     status_labels = {'approved': 'genehmigt', 'rejected': 'abgelehnt', 'cancelled': 'storniert', 'shifted': 'verschoben', 'pending': 'verschoben (wartet)'}
     log_audit(db, admin.id, req.employee_id, f'vacation_request_{new_status}',
         'vacation_request', req.id,
-        details=f"Urlaub {req.start_date.strftime('%d.%m.')} bis {req.end_date.strftime('%d.%m.%Y')}: {status_labels.get(new_status, new_status)} ({emp_name})")
+        details=f"Urlaub {req.start_date.strftime('%d.%m.')} bis {req.end_date.strftime('%d.%m.%Y')}: {status_labels.get(new_status, new_status)} ({emp_name})"
+                + (f" - WARNUNG {warnung}" if warnung else ""))
 
     db.commit()
-    return {"status": "ok", "new_status": new_status}
+    return {"status": "ok", "new_status": new_status, **({"warnung": warnung, "konto_fehlt": True} if warnung else {})}
 
 
 @router.get("/admin/overview")
@@ -579,9 +578,10 @@ def get_vacation_overview(
             "employee_id": emp.id,
             "name": f"{emp.first_name} {emp.last_name}",
             "personal_nr": emp.personal_nr,
-            "days_entitled": entitlement.days_entitled if entitlement else 30,
+            "days_entitled": entitlement.days_entitled if entitlement else None,   # kein Konto: kein Standardwert 30
             "days_taken": entitlement.days_taken if entitlement else 0,
-            "days_remaining": entitlement.days_remaining if entitlement else 30,
+            "days_remaining": entitlement.days_remaining if entitlement else None,
+            "konto_fehlt": entitlement is None,
             "vacation_rate": entitlement.vacation_rate if entitlement else 0,
             "pending_requests": pending_count,
         })
@@ -958,12 +958,8 @@ def admin_create_request(
     # Bei Urlaub: Resturlaub pruefen (Warnung statt Blockade)
     exceeds = False
     if req_type == 'urlaub':
-        entitlement = db.query(VacationEntitlement).filter(
-            VacationEntitlement.employee_id == emp.id,
-            VacationEntitlement.year == start.year,
-        ).first()
-        remaining = entitlement.days_remaining if entitlement else 30
-        exceeds = working_days > remaining
+        remaining = ut.rest(db, emp.id, start.year)   # None = kein Konto
+        exceeds = ut.ueberschritten(remaining, working_days)
 
     req = VacationRequest(
         employee_id=emp.id,
@@ -990,7 +986,7 @@ def admin_create_request(
         ).first()
         if entitlement:
             entitlement.days_taken = (entitlement.days_taken or 0) + working_days
-            entitlement.days_remaining = (entitlement.days_entitled or 30) - entitlement.days_taken
+            ut.rest_neu(entitlement)
 
     from app.services.booking_service import log_audit
     type_label = "Abwesenheit" if req_type == 'abwesenheit' else "Urlaub"
@@ -1001,9 +997,13 @@ def admin_create_request(
     db.commit()
 
     warn_msg = f" (ACHTUNG: uebersteigt Restanspruch, verfuegbar: {remaining:.0f})" if exceeds else ""
+    konto_fehlt = req_type == 'urlaub' and remaining is None
+    if konto_fehlt:
+        warn_msg = f" (ACHTUNG: {ut.kein_konto_text(start.year)} - Tage wurden nirgends abgezogen)"
     return {
         "status": "ok",
         "request_id": req.id,
+        "konto_fehlt": konto_fehlt,
         "type": req_type,
         "working_days": working_days,
         "message": f"{type_label} eingetragen: {working_days:.0f} Arbeitstage{warn_msg}",

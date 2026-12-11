@@ -182,7 +182,13 @@ const VacationTab = ({ token }) => {
         {previewLoading && (
           <div className="text-sm text-gray-500 mb-3">Berechne...</div>
         )}
-        {preview && !previewLoading && (
+        {preview && !previewLoading && preview.konto_fehlt && (
+          <div className="rounded-lg p-3 mb-4 bg-amber-50 border border-amber-300 text-sm">
+            <p><b>{preview.working_days}</b> Arbeitstage</p>
+            <p className="mt-1">⚠ {preview.hinweis}. Der Antrag kann trotzdem gesendet werden – die Verwaltung legt das Konto an.</p>
+          </div>
+        )}
+        {preview && !previewLoading && !preview.konto_fehlt && (
           <div className={`rounded-lg p-3 mb-4 ${preview.remaining_after >= 0 ? 'bg-blue-50 border border-blue-200' : 'bg-red-50 border border-red-200'}`}>
             <div className="grid grid-cols-3 gap-2 text-center text-sm">
               <div>
