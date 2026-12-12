@@ -76,6 +76,7 @@ export default function Akte() {
                 {me?.rechte?.verwalten && s.stundenlohn != null && <><dt>{t('ma.rate')}</dt><dd>{fmtNum(s.stundenlohn, 2)} €</dd></>}
                 {me?.rechte?.verwalten && s.sondersatz != null && <><dt>{t('ma.sondersatz')}</dt><dd><Sondersatz s={s} onDone={reload} /></dd></>}
                 {me?.rechte?.verwalten && s.telefon_feld && <><dt>{t('ma.telefon')}</dt><dd><Telefon s={s} onDone={reload} /></dd></>}
+                {me?.rechte?.verwalten && s.kinder_feld && <><dt>{t('ma.kinder')}</dt><dd><Kinder s={s} onDone={reload} /></dd></>}
               </dl>)}</div>
           </section>
           <section className="ck-card"><div className="ck-card-head"><h2><Palmtree size={20} />{t('ma.vacation', { year: data?.urlaub.jahr || '' })}</h2></div>
@@ -146,6 +147,32 @@ function Telefon({ s, onDone }) {
         onChange={(e) => setWert(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ok && speichern()} data-telefon-eingabe />
       <button className="ck-btn ck-btn-sm ck-btn-primary" disabled={!ok} onClick={speichern} data-telefon-speichern>{t('app.save')}</button>
       <button className="ck-btn ck-btn-sm" onClick={() => setWert(null)}>{t('app.cancel')}</button>
+    </span>);
+}
+
+// Schulpflichtige Kinder ja/nein fuer den Schulferien-Hinweis beim Urlaub (Drazen 12.12.2026) - nur Hinweis
+function Kinder({ s, onDone }) {
+  const { toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const setzen = async (wert) => {
+    if (wert === s.kinder) return;
+    setBusy(true);
+    try {
+      await api.put(`/mitarbeiter/${s.id}/kinder`, { kinder: wert });
+      toast(t('ma.kinder_ok', { name: s.name, wert: wert ? t('ma.kinder_ja') : t('ma.kinder_nein') })); onDone();
+    } catch (e) { toast(apiError(e), { tone: 'warn' }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <span data-kinder={s.kinder ? 'ja' : 'nein'}>
+      <span role="radiogroup" aria-label={t('ma.kinder')} style={{ display: 'inline-flex', gap: 6 }}>
+        {[true, false].map((w) => (
+          <button key={String(w)} type="button" role="radio" aria-checked={s.kinder === w} disabled={busy}
+            className={`ck-btn ck-btn-sm${s.kinder === w ? ' ck-btn-primary' : ''}`} onClick={() => setzen(w)} data-kinder-wahl={w ? 'ja' : 'nein'}>
+            {s.kinder === w ? '✓ ' : ''}{w ? t('ma.kinder_ja') : t('ma.kinder_nein')}
+          </button>))}
+      </span>
+      <div className="ck-subtle" style={{ fontSize: '85%' }}>{t('ma.kinder_hint')}</div>
     </span>);
 }
 

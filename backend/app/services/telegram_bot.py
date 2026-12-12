@@ -976,7 +976,7 @@ async def _handle_vacation_send(query, data, chat_id):
             f"\U0001f4c5 {start_str} - {end_str}\n"
             f"\U0001f4ca {working_days:.0f} Arbeitstage\n"
             f"\U0001f4b0 {ut.rest_zeile(remaining, working_days, start.year)}\n"
-            f"{sf.telegram_zeile(start, end)}\n"
+            f"{sf.telegram_zeile(start, end, sf.hat_kinder(db, employee.id))}\n"
             f"{warn_line}"
         )
         admin_keyboard = InlineKeyboardMarkup([

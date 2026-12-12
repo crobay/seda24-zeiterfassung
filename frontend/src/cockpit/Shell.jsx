@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Sun, CalendarDays, CalendarCog, Users, Building2, Clock3, Wallet, ClipboardCheck, Settings, Package, Tablet, Search, Moon, LogOut, LayoutGrid, User, CornerDownLeft } from 'lucide-react';
+import { Sun, CalendarDays, Palmtree, CalendarCog, Users, Building2, Clock3, Wallet, ClipboardCheck, Settings, Package, Tablet, Search, Moon, LogOut, LayoutGrid, User, CornerDownLeft } from 'lucide-react';
 import { api, t, useApp, initials, ObjektMarke } from './core';
+import apiV1 from '../services/api';
 import { setKlassisch } from '../services/ansicht';
 
 export const NAV = [
   { key: 'heute', path: '/cockpit', Icon: Sun },
   { key: 'dienstplan', path: '/cockpit/dienstplan', Icon: CalendarDays },
+  { key: 'urlaub', path: '/cockpit/urlaub', Icon: Palmtree, right: 'verwalten' },
   { key: 'vorlage', path: '/cockpit/vorlage', Icon: CalendarCog },
   { key: 'mitarbeiter', path: '/cockpit/mitarbeiter', Icon: Users },
   { key: 'objekte', path: '/cockpit/objekte', Icon: Building2 },
@@ -24,7 +26,7 @@ export function isActive(path, loc) {
 }
 
 export default function Shell({ children }) {
-  const { brand, me, dark, setDark, counts } = useApp();
+  const { brand, me, dark, setDark, counts, setCounts } = useApp();
   const nav = useNavigate();
   const loc = useLocation().pathname;
   const [cmd, setCmd] = useState(false);
@@ -36,6 +38,12 @@ export default function Shell({ children }) {
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
   }, []);
   useEffect(() => { setMore(false); }, [loc]);
+  // Zahl offener Urlaubsantraege am Menuepunkt Urlaub (Drazen 12.12.2026), frisch bei jedem Seitenwechsel
+  useEffect(() => {
+    if (!me?.rechte?.verwalten) return;
+    apiV1.get('/vacation/admin/offen')
+      .then((r) => setCounts((c) => ({ ...c, urlaub: r.data.anzahl }))).catch(() => {});
+  }, [loc, me, setCounts]);
   useEffect(() => { if (brand) document.title = `${brand.firma} · ${t('app.subtitle')}`; }, [brand]);
 
   const logout = () => { ['token'].forEach((k) => { localStorage.removeItem(k); sessionStorage.removeItem(k); }); setKlassisch(false); nav('/login'); };
@@ -67,6 +75,7 @@ export default function Shell({ children }) {
             aria-current={isActive(path, loc) ? 'page' : undefined}>
             <Icon size={20} />{t(`nav.${key}`)}
             {key === 'heute' && counts.offen > 0 && <span className="ck-nav-count">{counts.offen}</span>}
+            {key === 'urlaub' && counts.urlaub > 0 && <span className="ck-nav-count" data-urlaub-offen title={t('nav.urlaub_offen', { n: counts.urlaub })}>{counts.urlaub}</span>}
           </button>
         ))}
         <div className="ck-sidebar-foot">
@@ -111,7 +120,8 @@ export default function Shell({ children }) {
           <div className="ck-dialog" style={{ maxWidth: 'none', borderRadius: '16px 16px 0 0', paddingBottom: 72 }}>
             <div style={{ padding: 12 }}>{Brand}
               {items.filter((n) => !MOBILE.includes(n.key)).map(({ key, path, Icon }) => (
-                <button key={key} className="ck-nav-item" onClick={() => go(path)}><Icon size={20} />{t(`nav.${key}`)}</button>))}
+                <button key={key} className="ck-nav-item" onClick={() => go(path)}><Icon size={20} />{t(`nav.${key}`)}
+                  {key === 'urlaub' && counts.urlaub > 0 && <span className="ck-nav-count">{counts.urlaub}</span>}</button>))}
               <button className="ck-nav-item" onClick={() => setDark(!dark)}>{dark ? <Sun size={20} /> : <Moon size={20} />}{dark ? t('app.theme_light') : t('app.theme_dark')}</button>
               <button className="ck-nav-item" onClick={() => nav('/dashboard')} data-stempeln><Clock3 size={20} />{t('app.stempeln')}</button>
           <a className="ck-nav-item" href="/admin?klassisch=1" data-klassisch><LayoutGrid size={20} />{t('app.classic')}</a>

@@ -17,6 +17,7 @@ const Abschluss = lazy(() => import('./pages/Abschluss'));
 const Material = lazy(() => import('./pages/Material'));
 const Terminal = lazy(() => import('./pages/Terminal'));
 const Einstellungen = lazy(() => import('./pages/Einstellungen'));
+const Urlaub = lazy(() => import('./pages/Urlaub'));
 
 function Guard({ right, children }) {
   const { me } = useApp();
@@ -35,6 +36,7 @@ export default function Cockpit() {
             <Routes>
               <Route index element={<Heute />} />
               <Route path="dienstplan" element={<Dienstplan />} />
+              <Route path="urlaub" element={<Guard right="verwalten"><Urlaub /></Guard>} />
               <Route path="vorlage" element={<Vorlage />} />
               <Route path="mitarbeiter" element={<Mitarbeiter />} />
               <Route path="mitarbeiter/:id" element={<Akte />} />

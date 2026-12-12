@@ -14,11 +14,32 @@ const SchulferienHinweis = ({ sf }) => {
         <School size={13} className="mt-0.5 shrink-0" />
         <span className={sf.keine ? '' : 'font-bold'}>{sf.keine ? '' : '⚠ '}{sf.text}</span>
       </div>
+      {sf.kinder_text && (
+        <div className="flex items-start gap-1 font-bold" data-schulferien-kinder={sf.kinder ? 'ja' : 'nein'}>
+          {sf.kinder && <School size={13} className="mt-0.5 shrink-0" />}<span>{sf.kinder_text.replace(/^\u{1F3EB}\s*/u, '')}</span>
+        </div>
+      )}
       {sf.fastnacht_text && (
         <div className="flex items-start gap-1" data-schulferien-fastnacht>
           <Drama size={13} className="mt-0.5 shrink-0" /><span>{sf.fastnacht_text}</span>
         </div>
       )}
+    </div>
+  );
+};
+
+// Wer hat im selben Zeitraum schon Urlaub/beantragt - Status als Wort (Drazen 12.12.2026)
+const kurz = (iso) => iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.';
+const Gleichzeitig = ({ liste }) => {
+  if (!liste) return null;
+  return (
+    <div className="mt-2 text-xs text-gray-700" data-gleichzeitig={liste.length}>
+      <div className="font-semibold">Im selben Zeitraum:{liste.length ? '' : ' niemand sonst'}</div>
+      {liste.map((g, i) => (
+        <div key={i} data-gleichzeitig-status={g.status}>
+          {g.name} – {g.art} <b>{g.status}</b> {kurz(g.von)}–{kurz(g.bis)}{g.kinder ? <> · <School size={11} className="inline -mt-0.5" /> Kinder</> : ''}
+        </div>
+      ))}
     </div>
   );
 };
@@ -73,6 +94,8 @@ const UrlaubVerwaltungTab = () => {
   const [calMonth, setCalMonth] = useState([new Date().getMonth()]);
   const [hideEmpty, setHideEmpty] = useState(false);
   const [calLoading, setCalLoading] = useState(false);
+  const [calTage, setCalTage] = useState({});
+  const [offenAnzahl, setOffenAnzahl] = useState(null);   // alle offenen Antraege, unabhaengig vom Filter (= Menuepunkt)        // Schulferien/Feiertage BW je Tag (Drazen 12.12.2026)
 
   const showToast = (message, type = 'info', ms = 3000) => {
     setToast({ message, type });
@@ -87,6 +110,15 @@ const UrlaubVerwaltungTab = () => {
   useEffect(() => {
     if (activeView === 'calendar') loadCalendar();
   }, [activeView, calYear]);
+
+  // Kalender oeffnet das Jahr mit offenen Antraegen (deren Monate), sonst ab 01.12. das Folgejahr (Drazen 12.12.2026)
+  useEffect(() => {
+    api.get('/vacation/admin/offen').then((r) => {
+      const { jahr, monate } = r.data;
+      setCalYear(jahr);
+      setCalMonth(monate.length ? monate : (jahr === new Date().getFullYear() ? [new Date().getMonth()] : []));
+    }).catch(() => {});
+  }, []);
 
   // Schulferien-Hinweis im Bearbeiten-Dialog folgt den geaenderten Daten
   const sfVon = editModal?.start_date, sfBis = editModal?.end_date;
@@ -109,8 +141,12 @@ const UrlaubVerwaltungTab = () => {
   const loadCalendar = async () => {
     setCalLoading(true);
     try {
-      const res = await api.get(`/vacation/admin/calendar?year=${calYear}`);
+      const [res, kt] = await Promise.all([
+        api.get(`/vacation/admin/calendar?year=${calYear}`),
+        api.get(`/vacation/admin/kalender-tage?year=${calYear}`).catch(() => ({ data: { tage: {} } })),
+      ]);
       setCalendarData(res.data || []);
+      setCalTage(kt.data?.tage || {});
     } catch (e) { console.error(e); }
     finally { setCalLoading(false); }
   };
@@ -145,6 +181,7 @@ const UrlaubVerwaltungTab = () => {
         api.get(`/vacation/admin/requests${qs ? `?${qs}` : ''}`),
         api.get(`/vacation/admin/overview?year=${year}`),
       ]);
+      api.get('/vacation/admin/offen').then((r) => setOffenAnzahl(r.data.anzahl)).catch(() => {});
       setRequests(reqRes.data);
       setOverview(ovRes.data);
     } catch (error) {
@@ -229,7 +266,7 @@ const UrlaubVerwaltungTab = () => {
     return { bg: 'bg-blue-100', text: 'text-blue-800', label: 'Urlaub' };
   };
 
-  const pendingCount = requests.filter(r => r.status === 'pending').length;
+  const pendingCount = offenAnzahl ?? requests.filter(r => r.status === 'pending').length;
 
   // Client-seitige Sortierung + Monatsfilter
   const sortedRequests = [...requests]
@@ -252,14 +289,14 @@ const UrlaubVerwaltungTab = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap gap-3 justify-between items-center">
         <div>
           <h2 className="text-2xl font-bold">Urlaubsverwaltung</h2>
           {pendingCount > 0 && (
-            <p className="text-orange-600 font-medium">{pendingCount} offene Antraege</p>
+            <p className="text-orange-600 font-medium" data-offen-anzahl={pendingCount}>{pendingCount} offene Antraege (alle Jahre)</p>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setShowCreateModal(true)}
             className="px-3 py-1.5 bg-green-500 text-white rounded-lg hover:bg-green-600 text-sm flex items-center gap-1"
@@ -718,21 +755,28 @@ const UrlaubVerwaltungTab = () => {
         </>
       )}
 
-      {/* Kalenderansicht — Monatsraster mit Mehrfachauswahl */}
+      {/* Kalenderansicht — Monatsraster mit Mehrfachauswahl; Schulferien/Feiertage BW und Status immer mit Wort/Kuerzel,
+          nie nur Farbe (Drazen 12.12.2026, farbenblind) */}
       {activeView === 'calendar' && (() => {
         const fullMonthNames = ['Januar','Februar','Maerz','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
+        const WT = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+        const dieses = new Date().getFullYear();
 
         // Welche Monate anzeigen? calMonths (Array) oder alle 12
         const selectedMonths = calMonth === null ? [] : (Array.isArray(calMonth) ? calMonth : [calMonth]);
         const displayMonths = selectedMonths.length > 0
-          ? selectedMonths.sort((a, b) => a - b)
+          ? [...selectedMonths].sort((a, b) => a - b)
           : Array.from({ length: 12 }, (_, i) => i);
 
-        // Wochenend-Erkennung
+        const iso = (m, d) => `${calYear}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const info = (m, d) => calTage[iso(m, d)] || {};
+        const kurzDatum = (m, d) => `${String(d).padStart(2, '0')}.${String(m + 1).padStart(2, '0')}.`;
         const isWeekend = (month, day) => {
           const d = new Date(calYear, month, day);
           return d.getDay() === 0 || d.getDay() === 6;
         };
+        const statusWort = (d) => (d.status === 'approved' ? 'genehmigt' : d.status === 'shifted' ? 'beantragt (verschoben)' : 'beantragt');
+        const artWort = (d) => (d.type === 'abwesenheit' ? 'Abwesenheit' : 'Urlaub');
 
         // Daten fuer einen Monat filtern + Zeitraum-Gruppierung
         const processEmployee = (emp, month) => {
@@ -762,7 +806,22 @@ const UrlaubVerwaltungTab = () => {
           });
 
           const approvedCount = monthDays.filter(d => d.status === 'approved').length;
-          return { dayMap, posMap, approvedCount, hasAny: monthDays.length > 0 };
+          return { dayMap, posMap, groups, approvedCount, hasAny: monthDays.length > 0 };
+        };
+
+        // Schulferien-Bloecke und Feiertage eines Monats als Text
+        const monatsInfo = (mi, daysInMonth) => {
+          const ferien = []; const feiertage = [];
+          for (let d = 1; d <= daysInMonth; d++) {
+            const x = info(mi, d);
+            if (x.ferien) {
+              const last = ferien[ferien.length - 1];
+              if (last && last.name === x.ferien && last.bis === d - 1) last.bis = d;
+              else ferien.push({ name: x.ferien, von: d, bis: d });
+            }
+            if (x.feiertag) feiertage.push(`${kurzDatum(mi, d)} ${x.feiertag}`);
+          }
+          return { ferien, feiertage };
         };
 
         // Hat MA in mindestens einem der angezeigten Monate Urlaub?
@@ -787,13 +846,19 @@ const UrlaubVerwaltungTab = () => {
           <div className="space-y-3">
             <div className="flex items-center gap-4 flex-wrap">
               <div className="flex items-center gap-2">
-                <button onClick={() => setCalYear(y => y - 1)} className="p-2 bg-gray-100 rounded-lg hover:bg-gray-200">
+                <button onClick={() => setCalYear(y => y - 1)} className="p-2 bg-gray-100 rounded-lg hover:bg-gray-200" aria-label="Vorjahr">
                   <ChevronLeft size={18} />
                 </button>
-                <span className="font-bold text-lg w-12 text-center">{calYear}</span>
-                <button onClick={() => setCalYear(y => y + 1)} className="p-2 bg-gray-100 rounded-lg hover:bg-gray-200">
+                <span className="font-bold text-lg w-12 text-center" data-kal-jahr={calYear}>{calYear}</span>
+                <button onClick={() => setCalYear(y => y + 1)} className="p-2 bg-gray-100 rounded-lg hover:bg-gray-200" aria-label="Folgejahr">
                   <ChevronRight size={18} />
                 </button>
+                {[dieses, dieses + 1].map((j) => (
+                  <button key={j} onClick={() => setCalYear(j)} data-kal-jahr-wahl={j}
+                    className={`px-3 py-1.5 rounded-full text-sm font-medium ${calYear === j ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
+                    {calYear === j ? '✓ ' : ''}{j}
+                  </button>
+                ))}
               </div>
               <label className="flex items-center gap-2 text-sm cursor-pointer ml-auto">
                 <input type="checkbox" checked={hideEmpty} onChange={e => setHideEmpty(e.target.checked)}
@@ -812,17 +877,18 @@ const UrlaubVerwaltungTab = () => {
                     selectedMonths.length === 0 ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                   }`}
                 >
-                  Alle
+                  {selectedMonths.length === 0 ? '✓ ' : ''}Alle
                 </button>
                 {monthNames.map((m, i) => (
                   <button
                     key={i}
                     onClick={() => toggleMonth(i)}
+                    data-kal-monat={i}
                     className={`px-2 py-1.5 rounded text-xs font-medium transition-colors ${
                       selectedMonths.includes(i) ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                     }`}
                   >
-                    {m}
+                    {selectedMonths.includes(i) ? '✓ ' : ''}{m}
                   </button>
                 ))}
               </div>
@@ -834,9 +900,37 @@ const UrlaubVerwaltungTab = () => {
           ) : displayMonths.map(mi => {
             const daysInMonth = new Date(calYear, mi + 1, 0).getDate();
             const dayNumbers = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+            const mInfo = monatsInfo(mi, daysInMonth);
+            // Wer hat in diesem Monat Urlaub/Abwesenheit (genehmigt oder beantragt) - als Wort
+            const wer = [];
+            calendarData.forEach(emp => {
+              const { dayMap, groups } = processEmployee(emp, mi);
+              Object.values(groups).forEach(days => {
+                const d0 = dayMap[days[0]];
+                wer.push({ name: emp.name, kinder: emp.kinder, von: d0.von || iso(mi, days[0]), bis: d0.bis || iso(mi, days[days.length - 1]), d: d0 });
+              });
+            });
+            wer.sort((a, b) => a.von.localeCompare(b.von));
 
             return (
-            <div key={mi} className="bg-white rounded-lg shadow overflow-hidden">
+            <div key={mi} className="bg-white rounded-lg shadow overflow-hidden" data-kal-monat-block={mi}>
+              <div className="px-3 py-2 border-b text-xs text-gray-700 space-y-1">
+                <div className="font-semibold text-sm">{fullMonthNames[mi]} {calYear}</div>
+                <div className="flex items-start gap-1" data-kal-ferien-text>
+                  <School size={13} className="mt-0.5 shrink-0" />
+                  <span>{mInfo.ferien.length
+                    ? <>Schulferien BW: {mInfo.ferien.map((f) => `${f.name} ${kurzDatum(mi, f.von)}–${kurzDatum(mi, f.bis)}`).join(' · ')}</>
+                    : 'Keine Schulferien BW in diesem Monat'}</span>
+                </div>
+                {mInfo.feiertage.length > 0 && <div data-kal-feiertag-text>Feiertage BW: {mInfo.feiertage.join(' · ')}</div>}
+                <div data-kal-wer={wer.length}>
+                  {wer.length === 0 ? 'Niemand hat Urlaub in diesem Monat'
+                    : <>Urlaub: {wer.map((w, i) => (
+                      <span key={i} data-kal-wer-status={w.d.status === 'approved' ? 'genehmigt' : 'beantragt'}>
+                        {i > 0 ? ' · ' : ''}{w.name} {w.d.type === 'abwesenheit' ? '(Abwesenheit) ' : ''}<b>{statusWort(w.d)}</b> {kurz(w.von)}–{kurz(w.bis)}{w.kinder ? <> <School size={11} className="inline -mt-0.5" /> Kinder</> : ''}
+                      </span>))}</>}
+                </div>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                   <thead className="bg-gray-50 border-b">
@@ -844,33 +938,44 @@ const UrlaubVerwaltungTab = () => {
                       <th className="sticky left-0 bg-gray-50 px-3 py-2 text-left font-semibold min-w-[140px] z-10 border-r">
                         {fullMonthNames[mi]}
                       </th>
-                      {dayNumbers.map(day => (
-                        <th key={day} className={`px-0 py-2 text-center font-semibold w-8 min-w-[28px] ${isWeekend(mi, day) ? 'bg-gray-200 text-gray-500' : ''}`}>
-                          {day}
-                        </th>
-                      ))}
+                      {dayNumbers.map(day => {
+                        const x = info(mi, day);
+                        const we = isWeekend(mi, day);
+                        const bg = x.ferien ? 'bg-sky-100' : x.feiertag || we ? 'bg-gray-200' : '';
+                        return (
+                          <th key={day} data-kal-tag={iso(mi, day)} data-kal-ferien={x.ferien || undefined} data-kal-feiertag={x.feiertag || undefined}
+                            title={[`${WT[new Date(calYear, mi, day).getDay()]} ${kurzDatum(mi, day)}${calYear}`, x.ferien && `Schulferien BW: ${x.ferien}`, x.feiertag && `Feiertag: ${x.feiertag}`].filter(Boolean).join(' · ')}
+                            className={`px-0 py-1 text-center font-semibold w-8 min-w-[28px] align-top ${bg} ${we && !x.ferien ? 'text-gray-500' : ''}`}>
+                            <div>{day}</div>
+                            <div className="text-[9px] font-normal text-gray-500">{WT[new Date(calYear, mi, day).getDay()]}</div>
+                            <div className="text-[9px] leading-tight font-bold h-3">{x.feiertag ? 'FT' : x.ferien ? 'F' : ''}</div>
+                          </th>
+                        );
+                      })}
                       <th className="px-2 py-2 text-center font-semibold min-w-[40px] border-l">Tage</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y">
                     {displayData.map(emp => {
-                      const { dayMap, posMap, approvedCount } = processEmployee(emp, mi);
-                      if (hideEmpty && !processEmployee(emp, mi).hasAny) return null;
+                      const { dayMap, posMap, approvedCount, hasAny } = processEmployee(emp, mi);
+                      if (hideEmpty && !hasAny) return null;
                       return (
                         <tr key={emp.employee_id} className="hover:bg-gray-50/50">
                           <td className="sticky left-0 bg-white px-3 py-1 font-medium text-sm z-10 border-r">
-                            <div className="leading-tight">{emp.name}</div>
-                            <div className="text-[10px] text-gray-400">{emp.personal_nr}</div>
+                            <div className="leading-tight">{emp.name}{emp.kinder ? <span title="hat schulpflichtige Kinder" data-kal-kinder> <School size={12} className="inline -mt-0.5" /></span> : ''}</div>
+                            <div className="text-[10px] text-gray-400">{emp.personal_nr}{emp.kinder ? ' · Kinder' : ''}</div>
                           </td>
                           {dayNumbers.map(day => {
                             const d = dayMap[day];
+                            const x = info(mi, day);
                             const we = isWeekend(mi, day);
+                            const tdBg = x.ferien ? 'bg-sky-100' : x.feiertag || we ? 'bg-gray-100' : '';
                             if (!d) {
-                              return <td key={day} className={`px-0 py-1 ${we ? 'bg-gray-100' : ''}`}></td>;
+                              return <td key={day} className={`px-0 py-1 ${tdBg}`}></td>;
                             }
                             const pos = posMap[day] || 'single';
                             const isApprovedUrlaub = d.status === 'approved' && d.type !== 'abwesenheit';
-                            const isPending = d.status === 'pending';
+                            const isPending = d.status !== 'approved';
                             const isAbwesenheit = d.status === 'approved' && d.type === 'abwesenheit';
 
                             let roundCls = 'rounded';
@@ -881,9 +986,9 @@ const UrlaubVerwaltungTab = () => {
                             let colorCls = '';
                             let extraStyle = {};
                             if (isApprovedUrlaub) {
-                              colorCls = `bg-blue-400 text-white ${roundCls}`;
+                              colorCls = `bg-blue-600 text-white ${roundCls}`;
                             } else if (isPending) {
-                              colorCls = `bg-orange-300 border-dashed border-2 border-orange-500 ${roundCls}`;
+                              colorCls = `bg-white text-gray-900 border-dashed border-2 border-gray-700 ${roundCls}`;
                             } else if (isAbwesenheit) {
                               colorCls = `text-white ${roundCls}`;
                               extraStyle = {
@@ -892,15 +997,15 @@ const UrlaubVerwaltungTab = () => {
                             }
 
                             return (
-                              <td key={day} className={`px-0 py-1 ${we ? 'bg-gray-100' : ''}`}>
+                              <td key={day} className={`px-0 py-1 ${tdBg}`}>
                                 <div
                                   className={`h-6 flex items-center justify-center text-[10px] font-bold ${colorCls}`}
                                   style={extraStyle}
-                                  title={`${new Date(calYear, mi, day).toLocaleDateString('de-DE')} — ${
-                                    isApprovedUrlaub ? 'Genehmigt' : isPending ? 'Offen' : 'Abwesenheit'
-                                  }`}
+                                  data-kal-zelle={isApprovedUrlaub ? 'genehmigt' : isPending ? 'beantragt' : 'abwesenheit'}
+                                  title={[`${emp.name}, ${WT[new Date(calYear, mi, day).getDay()]} ${kurzDatum(mi, day)}${calYear}`,
+                                    `${artWort(d)} ${statusWort(d)}`, x.ferien && `Schulferien BW: ${x.ferien}`, x.feiertag && `Feiertag: ${x.feiertag}`].filter(Boolean).join(' — ')}
                                 >
-                                  {day}
+                                  {isApprovedUrlaub ? 'G' : isPending ? 'B' : 'A'}
                                 </div>
                               </td>
                             );
@@ -918,25 +1023,34 @@ const UrlaubVerwaltungTab = () => {
             );
           })}
 
-          {/* Legende */}
-          <div className="flex gap-5 p-3 bg-white rounded-lg shadow text-xs text-gray-600 flex-wrap">
+          {/* Legende - jedes Kennzeichen mit Wort */}
+          <div className="flex gap-5 p-3 bg-white rounded-lg shadow text-xs text-gray-600 flex-wrap" data-kal-legende>
             <span className="flex items-center gap-1">
-              <span className="w-5 h-5 bg-blue-400 text-white rounded text-[9px] text-center leading-5 font-bold inline-block">5</span>
-              Genehmigt (Urlaub)
+              <span className="w-5 h-5 bg-blue-600 text-white rounded text-[9px] text-center leading-5 font-bold inline-block">G</span>
+              G = Urlaub genehmigt
             </span>
             <span className="flex items-center gap-1">
-              <span className="w-5 h-5 bg-orange-300 border-dashed border-2 border-orange-500 rounded text-[9px] text-center leading-4 font-bold inline-block">3</span>
-              Offen (ausstehend)
+              <span className="w-5 h-5 bg-white border-dashed border-2 border-gray-700 rounded text-[9px] text-center leading-4 font-bold inline-block">B</span>
+              B = beantragt (offen)
             </span>
             <span className="flex items-center gap-1">
               <span className="w-5 h-5 rounded text-white text-[9px] text-center leading-5 font-bold inline-block"
                 style={{ background: 'repeating-linear-gradient(135deg, #a855f7, #a855f7 3px, #9333ea 3px, #9333ea 6px)' }}>A</span>
-              Abwesenheit
+              A = Abwesenheit
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-5 h-5 bg-sky-100 rounded text-[9px] text-center leading-5 font-bold inline-block">F</span>
+              F = Schulferien BW (hellblau, Name oben im Monat)
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-5 h-5 bg-gray-200 rounded text-[9px] text-center leading-5 font-bold inline-block">FT</span>
+              FT = Feiertag BW
             </span>
             <span className="flex items-center gap-1">
               <span className="w-5 h-5 bg-gray-200 rounded text-[9px] text-center leading-5 inline-block"></span>
-              Wochenende
+              Wochenende (Sa/So)
             </span>
+            <span className="flex items-center gap-1"><School size={13} /> Kinder = hat schulpflichtige Kinder</span>
           </div>
         </>
         );
@@ -1077,6 +1191,7 @@ const UrlaubVerwaltungTab = () => {
               {bestaetigen.vs && <div data-bestaetigen-tage>{fmtTage(bestaetigen.vs.tage)} Urlaub</div>}
               {bestaetigen.status === 'approved' && <RestZeile r={bestaetigen.vs} gross />}
               {bestaetigen.status === 'approved' && <SchulferienHinweis sf={bestaetigen.vs?.schulferien} />}
+              {bestaetigen.status === 'approved' && <Gleichzeitig liste={bestaetigen.vs?.gleichzeitig} />}
             </div>
             <div className="flex gap-3 mt-6">
               <button onClick={() => setBestaetigen(null)} className="flex-1 px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300" data-bestaetigen-nein>
@@ -1105,6 +1220,7 @@ const UrlaubVerwaltungTab = () => {
               {editVs && <div className="text-sm text-gray-700" data-dialog-tage>{fmtTage(editVs.tage)} Urlaub</div>}
               {editModal.status !== 'approved' && <RestZeile r={editVs} gross />}
               <SchulferienHinweis sf={editSf} />
+              <Gleichzeitig liste={editVs?.gleichzeitig} />
               <div>
                 <label className="block text-sm font-medium mb-1">Von</label>
                 <input

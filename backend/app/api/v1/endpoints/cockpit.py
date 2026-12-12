@@ -240,7 +240,7 @@ def _offene_punkte(db, obj, emp):
         items.append({"typ": "urlaub_sammel", "id": 0, "titel": f"Urlaubsanträge ({u['n']})", "anzahl": u["n"],
                       "name": f"Urlaubsanträge ({u['n']})", "employee_id": None,
                       "text": "1 offener Antrag" if u["n"] == 1 else f"{u['n']} offene Anträge",
-                      "link": "/cockpit/einstellungen?tab=urlaub&status=pending",
+                      "link": "/cockpit/urlaub?status=pending",
                       "seit": u["seit"].isoformat() if u["seit"] else None, "aktionen": []})
     for r in _q(db, f"""
         SELECT r.id, r.employee_id, r.request_type, r.requested_date, r.reason, r.created_at,
@@ -440,7 +440,8 @@ def akte(employee_id: int, db: Session = Depends(get_db), user=Depends(verify_ad
              "stempelart": {"A": "Automatisch", "B": "Knopf", "C": "Auto-Stempel"}.get(e["tracking_mode"], e["tracking_mode"]),
              "aktiv": bool(e["is_active"]), "beschaeftigung": e["employment_type"],
              "telegram": bool(e["telegram_chat_id"]), "seit": e["created_at"].date().isoformat() if e["created_at"] else None,
-             "telefon": e.get("telefon"), "telefon_feld": "telefon" in e}
+             "telefon": e.get("telefon"), "telefon_feld": "telefon" in e,
+             "kinder": bool(e.get("schulpflichtige_kinder")), "kinder_feld": "schulpflichtige_kinder" in e}
     if ol_scope.is_manager(user):
         stamm["stundenlohn"] = e["hourly_rate"]
         stamm["sondersatz"] = float(e["hourly_rate_basic"]) if e["hourly_rate_basic"] is not None else buchung_art.SONDERSATZ_STANDARD
@@ -517,6 +518,32 @@ def sondersatz_setzen(employee_id: int, data: dict, db: Session = Depends(get_db
 
 
 TELEFON_RE = re.compile(r"^\+?[0-9 /()-]{6,30}$")
+
+
+@router.put("/mitarbeiter/{employee_id}/kinder")
+def kinder_setzen(employee_id: int, data: dict, db: Session = Depends(get_db), user=Depends(verify_admin_or_objektleiter)):
+    """Kennzeichen 'schulpflichtige Kinder' (ja/nein) fuer den Schulferien-Hinweis beim Urlaub (Drazen 12.12.2026)."""
+    ol_scope.require_employee(db, user, employee_id)
+    if not ol_scope.is_manager(user):
+        raise HTTPException(403, "Nur Administration oder Objektleitung")
+    if not isinstance(data.get("kinder"), bool):
+        raise HTTPException(400, "kinder: ja (true) oder nein (false)")
+    neu = data["kinder"]
+    try:
+        alt = _q(db, "SELECT schulpflichtige_kinder FROM employees WHERE id = :i", i=employee_id)
+    except Exception:
+        db.rollback()
+        raise HTTPException(409, "Feld schulpflichtige Kinder fehlt in der Datenbank (Migration schulpflichtige_kinder.sql)")
+    if not alt:
+        raise HTTPException(404, "Mitarbeiter nicht gefunden")
+    alt = bool(alt[0]["schulpflichtige_kinder"])
+    if alt != neu:
+        db.execute(text("UPDATE employees SET schulpflichtige_kinder = :k WHERE id = :i"), {"k": neu, "i": employee_id})
+        log_audit(db, user.id, employee_id, "employee_updated", entity_type="employee", entity_id=employee_id,
+                  old_value={"schulpflichtige_kinder": alt}, new_value={"schulpflichtige_kinder": neu},
+                  details=f"Schulpflichtige Kinder: {'ja' if neu else 'nein'} (im Cockpit)")
+        db.commit()
+    return {"kinder": neu}
 
 
 @router.put("/mitarbeiter/{employee_id}/telefon")

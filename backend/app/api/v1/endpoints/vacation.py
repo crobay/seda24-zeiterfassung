@@ -190,7 +190,7 @@ def create_vacation_request(
             f"\U0001f4c5 {start_str_de} - {end_str_de}\n"
             f"\U0001f4ca {working_days:.0f} Arbeitstage\n"
             f"\U0001f4b0 {ut.rest_zeile(remaining, working_days, current_year)}\n"
-            f"{sf.telegram_zeile(start, end)}\n"
+            f"{sf.telegram_zeile(start, end, sf.hat_kinder(db, emp.id))}\n"
             f"{warn_line}"
         )
         keyboard = InlineKeyboardMarkup([
@@ -324,7 +324,7 @@ def get_all_vacation_requests(
             "decided_at": r.decided_at.isoformat() if r.decided_at else None,
             "exceeds_entitlement": exceeds,
             "konto_fehlt": konto_fehlt,
-            "schulferien": sf.pruefen(r.start_date, r.end_date),   # nur Hinweis (Drazen 11.12.2026)
+            "schulferien": sf.pruefen(r.start_date, r.end_date, sf.hat_kinder(db, r.employee_id)),   # nur Hinweis (Drazen 11.12./12.12.2026)
             **(_rest_vorschau(db, r.employee_id, r.start_date, ut.anzahl(db, r.employee_id, r.start_date, r.end_date, r.id))
                if r.status in ('pending', 'shifted') and req_type == 'urlaub' else {}),
         })
@@ -351,8 +351,23 @@ def antrag_vorschau(request_id: int, start: str, end: str, db: Session = Depends
         raise HTTPException(status_code=400, detail="Enddatum vor Startdatum")
     tage = ut.anzahl(db, req.employee_id, a, b, req.id)   # genau wie beim Genehmigen
     urlaub = (getattr(req, 'type', 'urlaub') or 'urlaub') == 'urlaub'
-    return {"tage": tage, "schulferien": sf.pruefen(a, b), "urlaub": urlaub,
+    return {"tage": tage, "schulferien": sf.pruefen(a, b, sf.hat_kinder(db, req.employee_id)), "urlaub": urlaub,
+            "gleichzeitig": _gleichzeitig(db, req, a, b),
             **(_rest_vorschau(db, req.employee_id, a, tage) if urlaub else {})}
+
+
+def _gleichzeitig(db, req, a, b):
+    """Wer hat im selben Zeitraum schon Urlaub (genehmigt) oder beantragt (offen/verschoben) - Drazen 12.12.2026."""
+    andere = db.query(VacationRequest, Employee).join(Employee, Employee.id == VacationRequest.employee_id).filter(
+        VacationRequest.id != req.id, VacationRequest.employee_id != req.employee_id,
+        VacationRequest.status.in_(['approved', 'pending', 'shifted']),
+        VacationRequest.start_date <= b, VacationRequest.end_date >= a,
+    ).order_by(VacationRequest.start_date).all()
+    return [{"name": f"{e.first_name} {e.last_name}", "personal_nr": e.personal_nr,
+             "status": "genehmigt" if r.status == 'approved' else "beantragt",
+             "art": "Abwesenheit" if (getattr(r, 'type', 'urlaub') or 'urlaub') == 'abwesenheit' else "Urlaub",
+             "von": r.start_date.isoformat(), "bis": r.end_date.isoformat(), "kinder": sf.hat_kinder(db, e.id)}
+            for r, e in andere]
 
 
 @router.get("/admin/schulferien")
@@ -370,13 +385,15 @@ def get_vacation_calendar(
     db: Session = Depends(get_db),
     admin: User = Depends(_verify_admin_or_objektleiter)
 ):
-    """Jahreskalender: Alle genehmigten + offenen Urlaubstage pro MA."""
+    """Jahreskalender: Alle genehmigten + beantragten (offen/verschoben) Urlaubstage pro MA.
+    Antraege, die ins Jahr hineinreichen (z. B. 28.12.-05.01.), zaehlen mit."""
     if not year:
         year = date.today().year
 
     requests_list = db.query(VacationRequest).filter(
-        VacationRequest.status.in_(['approved', 'pending']),
-        extract('year', VacationRequest.start_date) == year,
+        VacationRequest.status.in_(['approved', 'pending', 'shifted']),
+        VacationRequest.start_date <= date(year, 12, 31),
+        VacationRequest.end_date >= date(year, 1, 1),
     ).all()
 
     employees = db.query(Employee).filter(
@@ -395,14 +412,45 @@ def get_vacation_calendar(
                     "status": r.status,
                     "type": getattr(r, 'type', 'urlaub') or 'urlaub',
                     "request_id": r.id,
+                    "von": r.start_date.isoformat(), "bis": r.end_date.isoformat(),   # ganzer Antragszeitraum
                 })
         result.append({
             "employee_id": emp.id,
             "name": f"{emp.first_name} {emp.last_name}",
             "personal_nr": emp.personal_nr,
+            "kinder": sf.hat_kinder(db, emp.id),
             "days": days,
         })
     return result
+
+
+@router.get("/admin/kalender-tage")
+def kalender_tage(year: int, admin: User = Depends(_verify_admin_or_objektleiter)):
+    """Kalender (Drazen 12.12.2026): Schulferien BW und Feiertage BW je Tag, mit Namen (nie nur Farbe)."""
+    from app.services.holidays_bw import get_feiertage_bw
+    tage = {}
+    for d, name in sf.tage(year).items():
+        tage.setdefault(d.isoformat(), {})["ferien"] = name
+    for d, name in get_feiertage_bw(year).items():
+        tage.setdefault(d.isoformat(), {})["feiertag"] = name
+    return {"jahr": year, "bekannt": date(year, 1, 1) >= sf.BEKANNT_VON and date(year, 12, 31) <= sf.BEKANNT_BIS,
+            "tage": tage}
+
+
+@router.get("/admin/offen")
+def offene_antraege(db: Session = Depends(get_db), admin: User = Depends(_verify_admin_or_objektleiter)):
+    """Zahl offener Antraege fuer den Menuepunkt Urlaub + Jahr/Monate, die der Kalender zuerst zeigt."""
+    offen = db.query(VacationRequest).filter(VacationRequest.status == 'pending').order_by(VacationRequest.start_date).all()
+    heute = date.today()
+    jahr = offen[0].start_date.year if offen else (heute.year + 1 if heute.month == 12 else heute.year)
+    monate = sorted({m for r in offen for m in _monate(r.start_date, r.end_date, jahr)})
+    return {"anzahl": len(offen), "jahr": jahr, "monate": monate}
+
+
+def _monate(a, b, jahr):
+    """Monate (0-11) des Zeitraums a..b im Jahr jahr."""
+    a, b = max(a, date(jahr, 1, 1)), min(b, date(jahr, 12, 31))
+    return range(a.month - 1, b.month) if a <= b else []
 
 
 @router.put("/admin/requests/{request_id}")

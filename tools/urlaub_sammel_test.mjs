@@ -31,8 +31,8 @@ try {
     ok('kein Querscrollen', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
     await p.screenshot({ path: path.join(OUT, mobil ? 'todo_handy.png' : 'todo_pc.png'), fullPage: false });
     await p.locator('[data-urlaub-sammel-link]').click();
-    await p.waitForURL(/tab=urlaub/, { timeout: 10000 });
-    ok('Klick fuehrt zur Antragsliste (offene)', /tab=urlaub&status=pending/.test(p.url()), p.url());
+    await p.waitForURL(/cockpit\/urlaub/, { timeout: 10000 });
+    ok('Klick fuehrt zur Antragsliste (offene)', /cockpit\/urlaub\?status=pending/.test(p.url()), p.url());
     await p.getByText('24.05.2027 - 28.05.2027').first().waitFor({ timeout: 15000 }).catch(() => {});
     const offen = await p.getByText('24.05.2027 - 28.05.2027').count() + await p.getByText('02.08.2027 - 06.08.2027').count();
     ok('Antragsliste zeigt beide offenen Antraege von T9999 (2027, nicht auf 2026 gefiltert)', offen === 2, `${offen}`);

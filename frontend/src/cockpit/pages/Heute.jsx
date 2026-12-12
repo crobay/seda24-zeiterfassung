@@ -497,7 +497,7 @@ function Abwesend({ heute, woche }) {
   return (
     <section className="ck-card" aria-labelledby="ab2-h">
       <div className="ck-card-head"><h2 id="ab2-h"><Palmtree size={20} />{t('ls.absent')}</h2>
-        <Link className="ck-link-more" to="/cockpit/einstellungen?tab=urlaub">{t('status.urlaub')}<ChevronRight size={16} /></Link></div>
+        <Link className="ck-link-more" to="/cockpit/urlaub">{t('status.urlaub')}<ChevronRight size={16} /></Link></div>
       {!heute ? <SkeletonRows n={2} /> : (<>
         {heute.length === 0 ? <div className="ck-card-body ck-muted" style={{ display: 'flex', gap: 10, alignItems: 'center' }}><CircleCheckBig size={18} />{t('ls.absent_none')}</div> : (
           <ul className="ck-list">{heute.map((a) => (

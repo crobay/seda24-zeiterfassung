@@ -61,8 +61,32 @@ def fastnacht(jahr):
     return rm - timedelta(days=4), rm + timedelta(days=4)
 
 
-def pruefen(start, ende):
-    """Ueberschneidung des Zeitraums mit Schulferien BW -> dict fuer Liste/Dialog/Telegram."""
+KINDER_JA = "\U0001f3eb Schulferien BW – hat schulpflichtige Kinder"
+KINDER_NEIN = "⚠ Schulferien BW – ohne schulpflichtige Kinder"
+
+
+def hat_kinder(db, employee_id):
+    """Kennzeichen 'schulpflichtige Kinder' im Mitarbeiter-Profil (Drazen 12.12.2026). None = Feld fehlt in der DB."""
+    from sqlalchemy import text
+    r = db.execute(text("SELECT to_jsonb(e)->'schulpflichtige_kinder' FROM employees e WHERE e.id = :i"),
+                   {"i": employee_id}).scalar()
+    return None if r is None else bool(r)
+
+
+def tage(jahr):
+    """Kalender: {Datum: Ferienname} fuer alle Schulferientage BW im Jahr (inkl. Wochenende)."""
+    out = {}
+    for name, a, b in FERIEN:
+        d = max(a, date(jahr, 1, 1))
+        while d <= min(b, date(jahr, 12, 31)):
+            out[d] = name
+            d += timedelta(days=1)
+    return out
+
+
+def pruefen(start, ende, kinder=None):
+    """Ueberschneidung des Zeitraums mit Schulferien BW -> dict fuer Liste/Dialog/Telegram.
+    kinder (True/False/None): Kennzeichen des MA -> kinder_text nur wenn Schulferien im Zeitraum (nur Hinweis)."""
     ferien = []
     for name, a, b in FERIEN:
         va, vb = max(a, start), min(b, ende)
@@ -85,12 +109,14 @@ def pruefen(start, ende):
         text = "Keine Schulferien BW im Zeitraum"
     hinweis = (f"Fastnacht {fn['zeitraum']}: keine Landesferien, aber viele Schulen haben hier bewegliche Ferientage"
                if fn else None)
+    kt = (KINDER_JA if kinder else KINDER_NEIN) if ferien and kinder is not None else None
     return {"ferien": ferien, "keine": not ferien and not unbekannt, "unbekannt": unbekannt and not ferien,
-            "text": text, "fastnacht": fn, "fastnacht_text": hinweis}
+            "text": text, "fastnacht": fn, "fastnacht_text": hinweis, "kinder": kinder, "kinder_text": kt}
 
 
-def telegram_zeile(start, ende):
-    """Eine Zeile (plus ggf. Fastnacht) fuer die Genehmigungs-Nachricht, ohne HTML-Sonderzeichen."""
-    p = pruefen(start, ende)
+def telegram_zeile(start, ende, kinder=None):
+    """Eine Zeile (plus ggf. Kinder-Hinweis und Fastnacht) fuer die Genehmigungs-Nachricht, ohne HTML-Sonderzeichen."""
+    p = pruefen(start, ende, kinder)
     z = ("\U0001f3eb " if p["keine"] else "\U0001f3eb ⚠️ ") + p["text"]
+    z += f"\n{p['kinder_text']}" if p["kinder_text"] else ""
     return z + (f"\n\U0001f3ad {p['fastnacht_text']}" if p["fastnacht_text"] else "")
