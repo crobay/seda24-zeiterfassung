@@ -95,6 +95,7 @@ const UrlaubVerwaltungTab = () => {
   const [hideEmpty, setHideEmpty] = useState(false);
   const [calLoading, setCalLoading] = useState(false);
   const [calTage, setCalTage] = useState({});
+  const [calMehrere, setCalMehrere] = useState(false);   // aus: Klick = genau ein Monat; an: Klick fuegt hinzu/entfernt (Drazen 12.12.2026 13:55)
   const [offenAnzahl, setOffenAnzahl] = useState(null);   // alle offenen Antraege, unabhaengig vom Filter (= Menuepunkt)        // Schulferien/Feiertage BW je Tag (Drazen 12.12.2026)
 
   const showToast = (message, type = 'info', ms = 3000) => {
@@ -832,8 +833,9 @@ const UrlaubVerwaltungTab = () => {
           ? calendarData.filter(empHasAnyInDisplayMonths)
           : calendarData;
 
-        // Toggle Monat in Mehrfachauswahl
+        // Klick auf Monat: ohne "Mehrere" genau dieser Monat, mit "Mehrere" hinzufuegen/entfernen (kein Strg noetig)
         const toggleMonth = (mi) => {
+          if (!calMehrere) { setCalMonth([mi]); return; }
           setCalMonth(prev => {
             const arr = prev === null ? [] : (Array.isArray(prev) ? prev : [prev]);
             return arr.includes(mi) ? arr.filter(x => x !== mi) : [...arr, mi].sort((a, b) => a - b);
@@ -867,9 +869,16 @@ const UrlaubVerwaltungTab = () => {
               </label>
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">
-                Monate {selectedMonths.length > 0 && <span className="text-gray-400">({selectedMonths.length} gewaehlt)</span>}
-              </label>
+              <div className="flex items-center gap-3 mb-1 flex-wrap">
+                <span className="text-xs font-medium text-gray-600">
+                  Monate {selectedMonths.length > 0 && <span className="text-gray-400">({selectedMonths.length} gewaehlt)</span>}
+                </span>
+                <label className="flex items-center gap-1.5 text-sm cursor-pointer select-none" data-kal-mehrere={calMehrere ? 'an' : 'aus'}>
+                  <input type="checkbox" checked={calMehrere} onChange={(e) => setCalMehrere(e.target.checked)}
+                    className="rounded border-gray-300 w-4 h-4" />
+                  Mehrere Monate auswählen
+                </label>
+              </div>
               <div className="flex gap-1 flex-wrap">
                 <button
                   onClick={() => setCalMonth([])}
